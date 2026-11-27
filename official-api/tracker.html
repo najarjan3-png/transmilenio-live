@@ -65,6 +65,9 @@
   .plan-extra[open] > summary { margin-bottom: .7rem; }
   .avoid-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .35rem .85rem; }
   .avoid-choice { display: grid; grid-template-columns: 1fr minmax(0, 8.4rem); align-items: center; gap: .5rem; font-size: .85rem; }
+  .avoid-name { display: flex; align-items: center; gap: .45rem; }
+  .zone-swatch { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; flex: 0 0 1.55rem;
+    border: 1px solid #ffffff50; border-radius: .25rem; font-weight: 800; font-size: .75rem; }
   .avoid-choice select { width: 100%; min-height: 36px; padding: .3rem .5rem; }
   .avoid-choice select.avoided { border-color: var(--stop); }
   #plan-form input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--stop); }
@@ -131,6 +134,7 @@
       <datalist id="network-stations"></datalist>
       <details class="plan-extra">
         <summary>Troncales a evitar</summary>
+        <p>Colores y letras de la <a href="https://www.transmilenio.gov.co/index.php/files/c263614f-6156-411a-95d7-2af0b734a938/01a01662-b84c-7147-9c6b-cea5807eaddf/Guia-General-de-viaje-de-TransMilenio-a-corte-de-agosto-2026.pdf" target="_blank" rel="noopener noreferrer">guía oficial de TransMilenio</a>.</p>
         <div class="avoid-grid" id="avoid-choices"></div>
       </details>
       <div class="plan-row">
@@ -630,9 +634,33 @@
   const feederLabel = document.querySelector('#feeder-label');
   const roundTrip = document.querySelector('#round-trip');
   const avoidance = document.querySelector('#avoid-choices');
-  for (const name of Object.keys(colors).filter(name => name !== 'Av. 68')) {
-    const label = html(avoidance, 'label', name === 'Carrera 10' ? 'Décima' : name);
+  const officialZones = [
+    ['Caracas', 'A', 'Caracas', '#145491', '#fff'],
+    ['Autonorte', 'B', 'Norte', '#357b43', '#fff'],
+    ['Suba', 'C', 'Suba', '#f4a63c', '#17212b'],
+    ['Calle 80', 'D', 'Calle 80', '#8460a4', '#fff'],
+    ['NQS Central', 'E', 'NQS Central', '#855437', '#fff'],
+    ['Américas', 'F', 'Américas', '#d53b47', '#fff'],
+    ['Autosur', 'G', 'NQS Sur', '#62c5e8', '#17212b'],
+    ['Usme', 'H', 'Caracas Sur · Usme', '#de761f', '#17212b'],
+    ['Tunal', 'H', 'Caracas Sur · Tunal', '#de761f', '#17212b'],
+    ['Eje Ambiental', 'J', 'Eje Ambiental', '#e689b6', '#17212b'],
+    ['Calle 26', 'K', 'Calle 26', '#dec698', '#17212b'],
+    ['Carrera 10', 'L', 'Carrera 10', '#16847c', '#fff'],
+    ['Séptima', 'M', 'Carrera 7', '#53c6bf', '#17212b'],
+    ['Soacha', 'S', 'Soacha', '#236fb8', '#fff'],
+    ['Ciudad de Cali', 'Z', 'Av. Ciudad de Cali', '#9d243c', '#fff']
+  ];
+  for (const [name, letter, officialName, background, foreground] of officialZones) {
+    const label = html(avoidance, 'label', '');
     label.className = 'avoid-choice';
+    const title = html(label, 'span', '');
+    title.className = 'avoid-name';
+    const swatch = html(title, 'span', letter);
+    swatch.className = 'zone-swatch';
+    swatch.style.backgroundColor = background;
+    swatch.style.color = foreground;
+    html(title, 'span', officialName);
     const direction = document.createElement('select');
     direction.dataset.corridor = name;
     for (const [value, text] of [['none', 'No evitar'], ['out', 'Solo ida'],
