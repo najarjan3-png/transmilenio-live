@@ -63,12 +63,11 @@
   .plan-extra { border: 1px solid var(--border); border-radius: .65rem; padding: .65rem .8rem; }
   .plan-extra summary { cursor: pointer; color: var(--muted); }
   .plan-extra[open] > summary { margin-bottom: .7rem; }
-  #plan-form fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
-  #plan-form fieldset legend { font-size: .82rem; color: var(--muted); padding: 0; margin-bottom: .35rem; }
-  #plan-form fieldset label { display: inline-flex; align-items: center; gap: .35rem; margin: .18rem .32rem .18rem 0;
-    font-size: .82rem; border: 1px solid var(--border); padding: .16rem .5rem; border-radius: 1rem; cursor: pointer; }
+  .avoid-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .35rem .85rem; }
+  .avoid-choice { display: grid; grid-template-columns: 1fr minmax(0, 8.4rem); align-items: center; gap: .5rem; font-size: .85rem; }
+  .avoid-choice select { width: 100%; min-height: 36px; padding: .3rem .5rem; }
+  .avoid-choice select.avoided { border-color: var(--stop); }
   #plan-form input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--stop); }
-  #plan-form fieldset label:has(input:checked) { border-color: var(--stop); color: var(--stop); }
   .plan-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
   .plan-actions label { margin-right: auto; font-size: .9rem; }
   .plan-actions button[type="submit"] { color: #102723; background: var(--stop); border-color: var(--stop); font-weight: 750; }
@@ -132,8 +131,7 @@
       <datalist id="network-stations"></datalist>
       <details class="plan-extra">
         <summary>Troncales a evitar</summary>
-        <fieldset id="avoid-out"><legend>Ida</legend></fieldset>
-        <fieldset id="avoid-back" hidden><legend>Regreso (opcional)</legend></fieldset>
+        <div class="avoid-grid" id="avoid-choices"></div>
       </details>
       <div class="plan-row">
         <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
@@ -631,20 +629,22 @@
   const feeder = document.querySelector('#feeder');
   const feederLabel = document.querySelector('#feeder-label');
   const roundTrip = document.querySelector('#round-trip');
-  for (const [id, param] of [['avoid-out','avoid'], ['avoid-back','avoid_return']]) {
-    const fieldset = document.querySelector('#' + id);
-    for (const name of Object.keys(colors).filter(name => name !== 'Av. 68')) {
-      const label = html(fieldset, 'label', '');
-      const option = document.createElement('input');
-      option.type = 'checkbox';
-      option.name = param;
-      option.value = name;
-      label.append(option, ' ' + name);
+  const avoidance = document.querySelector('#avoid-choices');
+  for (const name of Object.keys(colors).filter(name => name !== 'Av. 68')) {
+    const label = html(avoidance, 'label', name === 'Carrera 10' ? 'Décima' : name);
+    label.className = 'avoid-choice';
+    const direction = document.createElement('select');
+    direction.dataset.corridor = name;
+    for (const [value, text] of [['none', 'No evitar'], ['out', 'Solo ida'],
+                                 ['back', 'Solo regreso'], ['both', 'Ambos']]) {
+      html(direction, 'option', text).value = value;
     }
+    direction.addEventListener('change', () => {
+      direction.classList.toggle('avoided', direction.value !== 'none');
+      if (direction.value === 'back' || direction.value === 'both') roundTrip.checked = true;
+    });
+    label.append(direction);
   }
-  roundTrip.addEventListener('change', () => {
-    document.querySelector('#avoid-back').hidden = !roundTrip.checked;
-  });
   function setOrigin(id) {
     const name = [...stationChoice].find(([, value]) => value === id)?.[0];
     if (name) document.querySelector('#origin').value = name;
@@ -717,8 +717,12 @@
       if (roundTrip.checked) params.set('return', '1');
       if (document.querySelector('#origin').value.trim() === 'Javeriana') params.set('campus_from', '1');
       if (document.querySelector('#destination').value.trim() === 'Javeriana') params.set('campus_to', '1');
-      for (const input of planForm.querySelectorAll('fieldset:not([hidden]) input:checked'))
-        params.append(input.name, input.value);
+      for (const select of avoidance.querySelectorAll('select')) {
+        const name = select.dataset.corridor;
+        if (select.value === 'out' || select.value === 'both') params.append('avoid', name);
+        if (roundTrip.checked && (select.value === 'back' || select.value === 'both'))
+          params.append('avoid_return', name);
+      }
       const data = await getFleet(params, AbortSignal.timeout(15000));
       planResult.replaceChildren();
       if (closure) {
