@@ -26,7 +26,7 @@ _feed_locks = {url: Lock() for url in (SOURCE, ARRIVALS)}
 
 
 def read_feed(url):
-    with urlopen(url, timeout=12) as response:
+    with urlopen(url, timeout=12 if url == SOURCE else 4) as response:
         payload = response.read(MAX_BYTES + 1)
     if len(payload) > MAX_BYTES:
         raise ValueError("Feed too large")

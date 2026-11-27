@@ -24,6 +24,9 @@
 </header>
 <p id="route-label"></p>
 <p id="status" role="status">Consultando posiciones oficiales…</p>
+<label for="station">Llegadas a</label>
+<select id="station"></select>
+<div id="arrivals" aria-label="Próximos buses por paradero"></div>
 <div class="layout">
   <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
   <section aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
@@ -36,6 +39,10 @@
   const status = document.querySelector('#status');
   const heading = document.querySelector('#heading');
   const routeLabel = document.querySelector('#route-label');
+  const station = document.querySelector('#station');
+  const arrivals = document.querySelector('#arrivals');
+  const preferredStop = {K86: '73076', K23: '74245', M86: '73073'};
+  let boardRoute, currentData, gpsWindow = new Map();
   const initialRoute = new URLSearchParams(location.search).get('q');
   if ([...route.options].some(option => option.value === initialRoute)) route.value = initialRoute;
   const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
@@ -63,6 +70,108 @@
     return node;
   }
 
+  function countdown(node, timestamp, source) {
+    node.dataset.arrivalAt = timestamp;
+    node.dataset.source = source;
+    tick(node);
+  }
+
+  function tick(node) {
+    const seconds = Number(node.dataset.arrivalAt) - Date.now() / 1000;
+    if (seconds <= 0) {
+      node.textContent = 'Estimación vencida · esperando GPS nuevo';
+      return;
+    }
+    const minutes = seconds <= 60 ? '<1 min' : '~' + Math.round(seconds / 60) + ' min';
+    node.textContent = minutes + ' · ' + node.dataset.source;
+  }
+
+  function sourceLabel(source) {
+    if (source === 'official_trip_update') return 'feed oficial';
+    if (source === 'static_schedule_adjusted_by_official_delay') return 'horario ajustado';
+    return 'avance GPS';
+  }
+
+  function track(data) {
+    const next = new Map();
+    const now = Date.now() / 1000;
+    for (const bus of data.vehicles) {
+      if (!bus.fresh || !bus.tracking_id || bus.progress_m == null) continue;
+      const prior = gpsWindow.get(bus.tracking_id);
+      let pair = [bus];
+      if (prior && prior.at(-1).reported_at === bus.reported_at) pair = prior;
+      else if (prior && prior.at(-1).reported_at < bus.reported_at) pair = [prior.at(-1), bus];
+      next.set(bus.tracking_id, pair);
+      if (pair.length !== 2) continue;
+      const [before, after] = pair;
+      const elapsed = after.reported_at - before.reported_at;
+      const delta = after.progress_m - before.progress_m;
+      const speed = delta / elapsed;
+      const gpsDistance = Math.hypot((after.latitude - before.latitude) * 111195,
+                                    (after.longitude - before.longitude) * 110830);
+      if (before.pattern_id !== after.pattern_id || before.matched_stop_sequence > after.matched_stop_sequence ||
+          elapsed < 8 || elapsed > 90 || delta < 25 || gpsDistance < 20 || speed < 1.5 || speed > 25)
+        continue;
+      for (const stop of bus.upcoming_stations) {
+        if (stop.arrival || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
+        const arrivalAt = bus.reported_at + stop.route_distance_m / speed;
+        if (arrivalAt > now && arrivalAt - now <= 600)
+          stop.arrival = {arrival_at: arrivalAt, source: 'recent_gps_progress'};
+      }
+    }
+    gpsWindow = next;
+  }
+
+  function renderArrivals(data, vehicles) {
+    if (boardRoute !== data.route || !station.options.length) {
+      boardRoute = data.route;
+      station.replaceChildren();
+      for (const stop of data.stations) {
+        const option = html(station, 'option', stop.parent_station_name || stop.name);
+        option.value = stop.stop_id;
+      }
+      if (data.stations.some(stop => stop.stop_id === preferredStop[data.route]))
+        station.value = preferredStop[data.route];
+    }
+    arrivals.replaceChildren();
+    const now = Date.now() / 1000;
+    const candidates = vehicles.flatMap(bus => bus.upcoming_stations
+      .filter(stop => stop.stop_id === station.value &&
+        (bus.map_final_stop_sequence == null || stop.stop_sequence <= bus.map_final_stop_sequence))
+      .map(stop => ({bus, stop})));
+    const predictions = candidates.filter(({stop}) => stop.arrival?.arrival_at > now)
+      .sort((a, b) => a.stop.arrival.arrival_at - b.stop.arrival.arrival_at);
+    if (predictions.length) {
+      const list = html(arrivals, 'ul', '');
+      for (const {bus, stop} of predictions.slice(0, 3)) {
+        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ');
+        countdown(html(row, 'strong', ''), stop.arrival.arrival_at, sourceLabel(stop.arrival.source));
+      }
+    } else if (data.feed_timestamp) {
+      const nearest = candidates.filter(({stop}) => stop.route_distance_m > 0)
+        .sort((a, b) => a.stop.route_distance_m - b.stop.route_distance_m)[0];
+      html(arrivals, 'p', nearest
+        ? 'Sin ETA vigente. Último GPS del bus más cercano: ' +
+          nearest.stop.route_distance_m + ' m del paradero.'
+        : 'Sin ETA vigente para este paradero.');
+    }
+  }
+
+  station.addEventListener('change', () => {
+    if (currentData) renderArrivals(currentData, [...plotted.values()]);
+  });
+
+  setInterval(() => {
+    if (document.hidden) return;
+    document.querySelectorAll('[data-arrival-at]').forEach(tick);
+    if (!currentData?.feed_timestamp) return;
+    const newest = Math.max(0, ...[...plotted.values()].map(bus => bus.reported_at));
+    const age = newest ? Math.max(0, Math.round(Date.now() / 1000 - newest)) : null;
+    status.textContent = plotted.size + ' buses · ' +
+      (age == null ? 'sin GPS reciente' : 'GPS más reciente hace ' + age + ' s') +
+      ' · feed de las ' + clock.format(currentData.feed_timestamp * 1000);
+  }, 1000);
+
   function render(data) {
     map.replaceChildren();
     detail.replaceChildren();
@@ -71,6 +180,8 @@
     const previous = plottedRoute === data.route ? plotted : new Map();
     plottedRoute = data.route;
     plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
+    currentData = data;
+    renderArrivals(data, vehicles);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
     const shapes = Object.values(data.shapes);
@@ -126,14 +237,9 @@
         const meters = stop.route_distance_m ?? stop.straight_line_distance_m;
         const distanceLabel = meters + (stop.route_distance_m == null ? ' m en línea recta' : ' m por el trazado');
         const arrival = stop.arrival;
-        const source = arrival?.source === 'recent_gps_progress' ? 'avance GPS'
-          : arrival?.source === 'static_schedule_adjusted_by_official_delay' ? 'horario ajustado' : 'feed oficial';
-        const seconds = arrival ? arrival.arrival_at - Date.now() / 1000 : 0;
-        const eta = seconds > 0
-          ? (seconds <= 60 ? '<1 min' : '~' + Math.round(seconds / 60) + ' min') +
-            ' · ' + clock.format(arrival.arrival_at * 1000) + ' · ' + source
-          : 'sin estimación';
-        html(list, 'li', [name, distanceLabel, eta].join(' · '));
+        const row = html(list, 'li', [name, distanceLabel].join(' · ') + ' · ');
+        if (arrival) countdown(html(row, 'strong', ''), arrival.arrival_at, sourceLabel(arrival.source));
+        else html(row, 'span', 'sin estimación');
       }
       if (!upcoming.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
     } else {
@@ -172,7 +278,10 @@
       }
       const live = await get({q: code, limit: '50'});
       refreshSeconds = live.refresh_seconds || refreshSeconds;
-      if (!request.signal.aborted) render({...live, ...staticRoute});
+      if (!request.signal.aborted) {
+        track(live);
+        render({...live, ...staticRoute});
+      }
     } catch {
       if (!request.signal.aborted) {
         if (staticRoute?.route === code) render({...staticRoute, vehicles: []});
@@ -185,6 +294,10 @@
 
   route.addEventListener('change', () => {
     selected = null;
+    currentData = null;
+    gpsWindow.clear();
+    station.replaceChildren();
+    arrivals.replaceChildren();
     map.replaceChildren();
     detail.replaceChildren();
     heading.textContent = 'Vehículos';

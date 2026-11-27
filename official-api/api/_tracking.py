@@ -4,6 +4,7 @@ from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import gzip
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -208,6 +209,9 @@ def enrich(item, vehicle, update, now, data):
     _, calls = data["patterns"][route][pattern_index]
     item["pattern_match"] = match_source
     item["pattern_id"] = f"{route}:{pattern_index}"
+    key = trip_key(vehicle)
+    if all(key):
+        item["tracking_id"] = sha256(json.dumps(key).encode()).hexdigest()[:24]
     item["matched_stop_sequence"] = calls[call_index][0]
     item["destination"] = station(data, calls[-1][1])
     position = item["latitude"], item["longitude"]
@@ -241,7 +245,8 @@ def enrich(item, vehicle, update, now, data):
         stop["straight_line_distance_m"] = round(distance(position, (stop["latitude"], stop["longitude"])))
         stop["route_distance_m"] = round(cumulative[indices[index]] - progress) if projection else None
         stop["arrival"], blocked = arrival(vehicle, update, calls[index], index, now, data)
-        if motion and not stopped and not blocked and not stop["arrival"]:
+        stop["gps_eta_allowed"] = not stopped and not blocked and stop["arrival"] is None
+        if motion and stop["gps_eta_allowed"]:
             meters = stop["route_distance_m"]
             if meters and meters >= 25:
                 projected_at = vehicle.timestamp + meters / motion[0]
