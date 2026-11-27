@@ -1,0 +1,20 @@
+name: Traffic model tests
+on:
+  push:
+    branches: [research/official-gtfs]
+    paths:
+      - 'scripts/traffic_model.py'
+      - 'scripts/test_traffic_model.py'
+      - '.github/workflows/test-traffic.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s scripts -p 'test_traffic_model.py' -v
