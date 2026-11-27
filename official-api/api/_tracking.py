@@ -194,16 +194,25 @@ def future_arrival(timestamp, now, source, observed_at):
 
 
 def occupancy(vehicle):
-    if not vehicle.HasField("occupancy_status"):
-        return None
-    return {
-        rt.VehiclePosition.EMPTY: "VACÍO",
-        rt.VehiclePosition.MANY_SEATS_AVAILABLE: "MEDIO",
-        rt.VehiclePosition.FEW_SEATS_AVAILABLE: "MEDIO",
-        rt.VehiclePosition.STANDING_ROOM_ONLY: "LLENO",
-        rt.VehiclePosition.CRUSHED_STANDING_ROOM_ONLY: "LLENO",
-        rt.VehiclePosition.FULL: "SIN CAPACIDAD",
-    }.get(vehicle.occupancy_status)
+    if vehicle.HasField("occupancy_status"):
+        status = vehicle.occupancy_status
+        if status != rt.VehiclePosition.NO_DATA_AVAILABLE:
+            return {
+                rt.VehiclePosition.EMPTY: "VACÍO",
+                rt.VehiclePosition.MANY_SEATS_AVAILABLE: "MEDIO",
+                rt.VehiclePosition.FEW_SEATS_AVAILABLE: "MEDIO",
+                rt.VehiclePosition.STANDING_ROOM_ONLY: "LLENO",
+                rt.VehiclePosition.CRUSHED_STANDING_ROOM_ONLY: "LLENO",
+                rt.VehiclePosition.FULL: "SIN CAPACIDAD",
+            }.get(status)
+    if vehicle.HasField("occupancy_percentage"):
+        percent = vehicle.occupancy_percentage
+        if percent >= 100:
+            return "SIN CAPACIDAD"
+        if percent >= 80:
+            return "LLENO"
+        return "MEDIO" if percent else "VACÍO"
+    return None
 
 
 def service_seconds(value):

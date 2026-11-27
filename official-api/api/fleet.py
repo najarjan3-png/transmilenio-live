@@ -20,7 +20,7 @@ BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
 ARRIVALS = BASE + "tripupdates.pb"
 MAX_BYTES = 64 * 1024 * 1024
-REFRESH_SECONDS = 8
+REFRESH_SECONDS = 6
 _feed_cache = {}
 _feed_locks = {url: Lock() for url in (SOURCE, ARRIVALS)}
 
@@ -42,7 +42,7 @@ def recent_feed(url):
     # Share upstream samples among route requests on this instance.
     with _feed_locks[url]:
         cached = _feed_cache.get(url)
-        reuse_seconds = 7 if url == SOURCE else 20
+        reuse_seconds = 5 if url == SOURCE else 20
         if cached and time.monotonic() - cached[0] < reuse_seconds:
             return cached[1]
         feed = read_feed(url)

@@ -333,9 +333,10 @@
     if (!currentData?.feed_timestamp) return;
     const newest = Math.max(0, ...[...plotted.values()].map(bus => bus.reported_at));
     const age = newest ? Math.max(0, Math.round(Date.now() / 1000 - newest)) : null;
+    const lotAge = Math.max(0, Math.round(Date.now() / 1000 - currentData.feed_timestamp));
     status.textContent = plotted.size + ' buses · ' +
       (age == null ? 'sin GPS reciente' : 'GPS más reciente hace ' + age + ' s') +
-      ' · lote ' + clock.format(currentData.feed_timestamp * 1000) +
+      ' · lote oficial hace ' + lotAge + ' s' +
       (checkedAt ? ' · consulta ' + clock.format(checkedAt) : '');
   }, 1000);
 
@@ -462,7 +463,8 @@
     const request = new AbortController();
     controller = request;
     const code = route.value;
-    let refreshSeconds = 8;
+    let refreshSeconds = 6;
+    const startedAt = performance.now();
     refreshButton.disabled = true;
     try {
       if (staticRoute?.route !== code) {
@@ -487,7 +489,7 @@
     } finally {
       if (!request.signal.aborted) {
         refreshButton.disabled = false;
-        if (!document.hidden) timer = setTimeout(refresh, refreshSeconds * 1000);
+        if (!document.hidden) timer = setTimeout(refresh, Math.max(2000, refreshSeconds * 1000 - (performance.now() - startedAt)));
       }
     }
   }

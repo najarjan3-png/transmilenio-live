@@ -8,7 +8,7 @@ from unittest.mock import patch
 from google.transit import gtfs_realtime_pb2 as rt
 
 from api.fleet import handler, mark_map_segment, route_map
-from api._tracking import geometry, planned_arrival
+from api._tracking import geometry, occupancy, planned_arrival
 from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
 
 
@@ -93,6 +93,15 @@ class TrackingTest(unittest.TestCase):
                               cumulative, indices, 110, 100)
         self.assertGreater(eta["seconds"], 1200)
         self.assertEqual(eta["source"], "scheduled_running_time")
+
+    def test_occupancy_requires_an_explicit_report(self):
+        v = report()
+        self.assertIsNone(occupancy(v))
+        for percent, label in [(0, "VACÍO"), (50, "MEDIO"), (80, "LLENO"), (100, "SIN CAPACIDAD")]:
+            v.occupancy_percentage = percent
+            self.assertEqual(occupancy(v), label)
+        v.occupancy_status = rt.VehiclePosition.EMPTY
+        self.assertEqual(occupancy(v), "VACÍO")
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})
