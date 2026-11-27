@@ -2,7 +2,8 @@
   "framework": null,
   "functions": {
     "api/fleet.py": {
-      "maxDuration": 30
+      "maxDuration": 30,
+      "includeFiles": "{catalog.b64,tracker.html,api/_tracking.py}"
     }
   }
 }

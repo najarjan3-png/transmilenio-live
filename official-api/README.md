@@ -1,4 +1,40 @@
-# Official fleet API (experimental)
-Deploy this directory as a separate Vercel project, root directory official-api, using Hobby only if eligible. Set TRANSIT_BRIDGE_TOKEN as a secret environment variable. Do not commit it.
-GET /api/fleet?q=K23&limit=20 with Authorization: Bearer <token>.
-Supports K23, K16, B16, K86, M86. Catalog frozen 2026-11-27; refresh before production. M86 matching unresolved. No ETA support. No Croma fallback. No background polling. Check upstream usage terms and Vercel free limits before deployment.
+# TransMilenio Live · GTFS oficial
+
+El proyecto Vercel aislado usa este directorio. El mapa protegido está en
+`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 30 segundos
+mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
+M86 puede no tener coincidencias en un momento dado.
+
+En Vercel, `TRANSIT_AUTH_MODE=vercel` requiere Vercel Authentication en **todos**
+los despliegues. En otros entornos configura `TRANSIT_BRIDGE_TOKEN` y usa
+`Authorization: Bearer <token>` en cada consulta. Nunca guardes el token en Git.
+
+Las posiciones incluyen la hora original del GPS. El mapa omite reportes de más
+de dos minutos. La referencia del feed puede corresponder a una parada recién
+pasada. Las próximas estaciones se validan con la secuencia estática y la
+posición sobre el trazado. La distancia en línea recta y la distancia a lo largo
+del trazado se devuelven por separado.
+
+`direction.source` distingue el rumbo informado, el observado con dos reportes
+GPS y el rumbo geométrico del trazado. Cada llegada indica su fuente. Se prefieren
+las llegadas oficiales y los horarios ajustados por retraso oficial para el mismo
+viaje programado. En su ausencia puede estimarse la llegada a la siguiente
+estación con dos muestras GPS válidas en ese tramo. La estimación supone que se
+mantiene la velocidad observada y se omite si falta evidencia. La memoria de
+muestras dura como máximo dos minutos por instancia y puede perderse entre
+solicitudes.
+
+El catálogo estático deriva del [GTFS oficial de TransMilenio S.A.](https://datosabiertos.bogota.gov.co/dataset/especificacion-gtfs-general-transport-feed-specification-sitp),
+con licencia CC BY-SA 4.0. Distribuye solo el subconjunto de las cinco rutas.
+Para refrescarlo, descarga el ZIP oficial y, desde la raíz, ejecuta:
+
+```sh
+python scripts/build-official-catalog.py GTFS_AAAAMMDD.zip URL_OFICIAL official-api/catalog.b64
+```
+
+Pruebas desde `official-api`:
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests
+```

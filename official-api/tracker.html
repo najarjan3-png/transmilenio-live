@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TransMilenio Live · GTFS oficial</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui; background: #10151c; color: #eef2f7; }
+  body { max-width: 1100px; margin: auto; padding: 1.5rem; }
+  header, .layout { display: flex; gap: 1rem; flex-wrap: wrap; align-items: baseline; }
+  h1 { margin: 0; font-size: 1.65rem; } h2 { font-size: 1.05rem; }
+  select { font: inherit; padding: .35rem; } p { color: #becada; }
+  .layout { align-items: stretch; } svg { flex: 2 1 350px; width: 100%; min-width: 0; }
+  section { flex: 1 1 260px; max-height: 640px; overflow: auto; padding: 0 1rem; }
+  svg, section { background: #18222e; border-radius: .75rem; }
+  polyline { stroke: #486381; stroke-width: 4; fill: none; }
+  circle { fill: #c5ddf7; stroke: #18222e; stroke-width: 1.5; }
+  .bus { fill: #ff706b; cursor: pointer; } .selected { stroke: white; stroke-width: 3; }
+  button { font: inherit; padding: .4rem .6rem; cursor: pointer; }
+  li { margin: .65rem 0; } ul { padding-left: 1.25rem; }
+</style>
+<header>
+  <h1>TransMilenio Live</h1>
+  <label>Ruta <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option></select></label>
+</header>
+<p id="status" role="status">Consultando posiciones oficiales…</p>
+<div class="layout">
+  <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
+  <section aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
+</div>
+<p>El mapa muestra los últimos reportes GPS. Las llegadas calculadas por avance reciente pueden cambiar si el bus se detiene.</p>
+<script>
+  const route = document.querySelector('#route');
+  const map = document.querySelector('#map');
+  const detail = document.querySelector('#detail');
+  const status = document.querySelector('#status');
+  const heading = document.querySelector('#heading');
+  const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
+  const ns = 'http://www.w3.org/2000/svg';
+  let selected, timer, controller;
+
+  function svg(name, attributes, label) {
+    const node = document.createElementNS(ns, name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (label) {
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = label;
+      node.append(title);
+    }
+    map.append(node);
+    return node;
+  }
+
+  function html(parent, tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+    return node;
+  }
+
+  function render(data) {
+    map.replaceChildren();
+    detail.replaceChildren();
+    const vehicles = data.vehicles.filter(bus => bus.fresh);
+    const bus = vehicles.find(item => item.vehicle_id === selected);
+    heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
+    const shapes = Object.values(data.shapes);
+    const points = [...shapes.flat(), ...data.stations.map(s => [s.latitude, s.longitude]),
+                    ...vehicles.map(v => [v.latitude, v.longitude])];
+    if (points.length) {
+      const latitudes = points.map(p => p[0]);
+      const longitudes = points.map(p => p[1]);
+      const minLon = Math.min(...longitudes), minLat = Math.min(...latitudes);
+      const width = Math.max(...longitudes) - minLon, height = Math.max(...latitudes) - minLat;
+      const scale = Math.min(680 / Math.max(width, 0.001), 560 / Math.max(height, 0.001));
+      const point = (lat, lon) => [380 + (lon - minLon - width / 2) * scale,
+                                  320 - (lat - minLat - height / 2) * scale];
+      for (const shape of shapes) svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
+      for (const stop of data.stations) {
+        const [cx, cy] = point(stop.latitude, stop.longitude);
+        svg('circle', {cx, cy, r: 3}, stop.parent_station_name || stop.name);
+      }
+      for (const current of vehicles) {
+        const [cx, cy] = point(current.latitude, current.longitude);
+        const label = 'Bus ' + current.vehicle_id;
+        const marker = svg('circle', {cx, cy, r: 7, class: current === bus ? 'bus selected' : 'bus',
+                                      role: 'button', tabindex: '0', 'aria-label': label}, label);
+        const choose = () => { selected = current.vehicle_id; render(data); };
+        marker.addEventListener('click', choose);
+        marker.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
+        });
+      }
+    }
+    if (bus) {
+      html(detail, 'button', 'Todos los vehículos').onclick = () => { selected = null; render(data); };
+      html(detail, 'p', 'Reporte GPS · ' + clock.format(bus.reported_at * 1000));
+      if (bus.station_reference) html(detail, 'p', 'Estación de referencia · ' +
+        (bus.station_reference.parent_station_name || bus.station_reference.name));
+      if (bus.destination) html(detail, 'p', 'Destino del trazado · ' + bus.destination.name);
+      if (bus.direction) {
+        const label = bus.direction.source === 'gtfs_shape_toward_station' ? 'Rumbo del trazado' : 'Rumbo observado';
+        html(detail, 'p', label + ' · ' + bus.direction.bearing_deg + '°');
+      }
+      const list = html(detail, 'ul', '');
+      for (const stop of bus.upcoming_stations) {
+        const name = stop.parent_station_name || stop.name;
+        const meters = stop.route_distance_m ?? stop.straight_line_distance_m;
+        const distanceLabel = meters + (stop.route_distance_m == null ? ' m en línea recta' : ' m por el trazado');
+        const arrival = stop.arrival;
+        const source = arrival?.source === 'recent_gps_progress' ? 'avance GPS'
+          : arrival?.source === 'static_schedule_adjusted_by_official_delay' ? 'horario ajustado' : 'feed oficial';
+        const eta = arrival ? clock.format(arrival.arrival_at * 1000) + ' aprox. · ' + source : 'sin estimación';
+        html(list, 'li', [name, distanceLabel, eta].join(' · '));
+      }
+      if (!bus.upcoming_stations.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
+    } else {
+      for (const current of vehicles) {
+        html(detail, 'button', 'Bus ' + current.vehicle_id).onclick = () => {
+          selected = current.vehicle_id; render(data);
+        };
+      }
+      if (!vehicles.length) html(detail, 'p', 'Sin reportes GPS recientes para esta ruta.');
+    }
+    status.textContent = vehicles.length + ' reportes recientes · feed de las ' +
+      clock.format(data.feed_timestamp * 1000) + ' · hora Bogotá';
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    if (document.hidden) return;
+    const request = new AbortController();
+    controller = request;
+    try {
+      const params = new URLSearchParams({q: route.value, limit: '50'});
+      const response = await fetch('/api/fleet?' + params, {signal: request.signal});
+      if (!response.ok) throw new Error('Feed unavailable');
+      const data = await response.json();
+      if (!request.signal.aborted) render(data);
+    } catch {
+      if (!request.signal.aborted) {
+        map.replaceChildren();
+        detail.replaceChildren();
+        heading.textContent = 'Vehículos';
+        status.textContent = 'Datos en vivo no disponibles. Reintentando…';
+      }
+    } finally {
+      if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh, 30000);
+    }
+  }
+
+  route.addEventListener('change', () => {
+    selected = null;
+    map.replaceChildren();
+    detail.replaceChildren();
+    heading.textContent = 'Vehículos';
+    status.textContent = 'Consultando posiciones oficiales…';
+    refresh();
+  });
+  document.addEventListener('visibilitychange', refresh);
+  refresh();
+</script>
+</html>
