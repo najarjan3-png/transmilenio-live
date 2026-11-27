@@ -1,7 +1,7 @@
 # TransMilenio Live · GTFS oficial
 
 El proyecto Vercel aislado usa este directorio. El mapa protegido está en
-`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 15 segundos
+`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 10 segundos
 mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
 El trazado y las estaciones se cargan por separado mediante
 `/api/fleet?view=route&q=M86`, incluso si el feed en vivo falla o no trae buses.

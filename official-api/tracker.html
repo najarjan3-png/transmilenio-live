@@ -4,34 +4,89 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TransMilenio Live · GTFS oficial</title>
 <style>
-  :root { color-scheme: dark; font: 16px system-ui; background: #10151c; color: #eef2f7; }
-  body { max-width: 1100px; margin: auto; padding: 1.5rem; }
-  header, .layout { display: flex; gap: 1rem; flex-wrap: wrap; align-items: baseline; }
-  h1 { margin: 0; font-size: 1.65rem; } h2 { font-size: 1.05rem; }
-  select { font: inherit; padding: .35rem; } p { color: #becada; }
-  .layout { align-items: stretch; } svg { flex: 2 1 350px; width: 100%; min-width: 0; }
-  section { flex: 1 1 260px; max-height: 640px; overflow: auto; padding: 0 1rem; }
-  svg, section { background: #18222e; border-radius: .75rem; }
-  polyline { stroke: #486381; stroke-width: 4; fill: none; }
-  circle { fill: #c5ddf7; stroke: #18222e; stroke-width: 1.5; }
-  .bus { fill: #ff706b; cursor: pointer; } .selected { stroke: white; stroke-width: 3; }
-  button { font: inherit; padding: .4rem .6rem; cursor: pointer; }
-  li { margin: .65rem 0; } ul { padding-left: 1.25rem; }
+  :root {
+    color-scheme: dark; font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+    background: #10151d; color: #f1f5fc; --panel: #171f2c; --border: #303c50;
+    --muted: #b0bfd3; --route: #9caeec; --bus: #ff807e; --stop: #74e4d0;
+  }
+  * { box-sizing: border-box; }
+  body { max-width: 1250px; margin: auto; padding: clamp(.85rem, 3vw, 2rem); }
+  header, .toolbar, .map-tools, .shortcuts { display: flex; gap: .65rem 1rem; flex-wrap: wrap; align-items: center; }
+  header { justify-content: space-between; margin-bottom: .9rem; }
+  h1 { margin: 0; font-size: clamp(1.45rem, 4vw, 2.35rem); letter-spacing: -.035em; }
+  h2 { font-size: 1.05rem; margin: 0; }
+  p { color: var(--muted); margin: .6rem 0; }
+  #route-label:empty { display: none; }
+  #route-label { margin: 0; }
+  .panel { border: 1px solid var(--border); border-radius: 1rem; background: var(--panel); padding: 1rem; }
+  .toolbar { margin-bottom: .6rem; }
+  .toolbar label { font-weight: 650; }
+  .toolbar select { min-width: 0; max-width: min(100%, 31rem); }
+  button, select { font: inherit; color: inherit; background: #233046; border: 1px solid #455674;
+    border-radius: .55rem; padding: .5rem .7rem; min-height: 42px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled), select:hover { background: #30415d; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--stop); outline-offset: 3px; }
+  .shortcuts { margin-block: .75rem; }
+  .shortcuts button { background: transparent; }
+  .layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(245px, 1fr); gap: .85rem; margin-top: .85rem; }
+  .map-panel { padding: .65rem; }
+  .map-tools { justify-content: space-between; padding: 0 .3rem .5rem; }
+  .map-tools span { font-size: .85rem; color: var(--muted); }
+  #map { display: block; width: 100%; height: auto; background: #121a28; border-radius: .55rem; }
+  #detail { max-height: 550px; overflow: auto; }
+  #detail button { margin: .2rem .25rem .2rem 0; }
+  #status { margin-top: .45rem; font-variant-numeric: tabular-nums; }
+  polyline { stroke: var(--route); stroke-width: 3; fill: none; vector-effect: non-scaling-stroke; opacity: .8; }
+  circle { fill: #d0daee; stroke: #121a28; stroke-width: 1.25; }
+  .stop, .bus { cursor: pointer; } .stop.active { fill: var(--stop); stroke: #fff; stroke-width: 2; }
+  .bus { fill: var(--bus); } .selected { stroke: white; stroke-width: 2.5; }
+  svg text { fill: #f5f8ff; font: 650 13px "Segoe UI", system-ui, sans-serif;
+    stroke: #10151d; stroke-width: 4; paint-order: stroke; pointer-events: none; }
+  ul { margin-block: .5rem; padding-left: 1.25rem; }
+  li { margin: .4rem 0; }
+  #arrivals ul { display: flex; flex-wrap: wrap; gap: .55rem; padding: 0; list-style: none; }
+  #arrivals li { background: #233046; border: 1px solid #405277; border-radius: .55rem; padding: .5rem .65rem; }
+  #arrivals strong { color: var(--stop); }
+  #compare-results:empty { display: none; }
+  footer { margin-top: .7rem; font-size: .88rem; }
+  @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } #detail { max-height: 310px; } }
 </style>
-<header>
-  <h1>TransMilenio Live</h1>
-  <label>Ruta <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option></select></label>
-</header>
-<p id="route-label"></p>
-<p id="status" role="status">Consultando posiciones oficiales…</p>
-<label for="station">Llegadas a</label>
-<select id="station"></select>
-<div id="arrivals" aria-label="Próximos buses por paradero"></div>
-<div class="layout">
-  <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
-  <section aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
-</div>
-<p>Los buses se animan entre posiciones GPS recibidas. Las llegadas son aproximadas y se recalculan con los reportes nuevos.</p>
+<main>
+  <header>
+    <div><h1>TransMilenio Live</h1><p id="route-label"></p></div>
+    <button id="refresh" type="button">Actualizar ahora</button>
+  </header>
+  <section class="panel" aria-label="Llegadas por paradero">
+    <div class="toolbar">
+      <label for="route">Ruta</label>
+      <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option></select>
+      <label for="station">Llegadas a</label>
+      <select id="station"></select>
+    </div>
+    <div class="shortcuts" aria-label="Paraderos frecuentes">
+      <button data-route="K86" data-stop="73076">Javeriana · Séptima</button>
+      <button data-route="K23" data-stop="74245">Javeriana · Av. 39</button>
+      <button id="rojas">Av. Rojas</button>
+      <button id="compare">Comparar desde la Javeriana</button>
+    </div>
+    <div id="arrivals" aria-label="Próximos buses por paradero"></div>
+    <div id="compare-results" role="status"></div>
+    <p id="status">Consultando posiciones oficiales…</p>
+  </section>
+  <div class="layout">
+    <div class="panel map-panel">
+      <div class="map-tools">
+        <span>● Buses rojos · paradero elegido en verde · norte arriba</span>
+        <button id="focus" aria-pressed="false">Centrar paradero</button>
+      </div>
+      <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
+    </div>
+    <section class="panel" aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
+  </div>
+  <footer><p>Los marcadores se mueven cuando llega un GPS nuevo. Los tiempos de llegada son estimaciones.</p></footer>
+</main>
 <script>
   const route = document.querySelector('#route');
   const map = document.querySelector('#map');
@@ -42,6 +97,12 @@
   const station = document.querySelector('#station');
   const arrivals = document.querySelector('#arrivals');
   const preferredStop = {K86: '73076', K23: '74245', M86: '73073'};
+  const refreshButton = document.querySelector('#refresh');
+  const focusButton = document.querySelector('#focus');
+  const comparison = document.querySelector('#compare');
+  const comparisonResults = document.querySelector('#compare-results');
+  let focused = false, checkedAt;
+  let requestedStop = new URLSearchParams(location.search).get('stop');
   let boardRoute, currentData, gpsWindow = new Map();
   const initialRoute = new URLSearchParams(location.search).get('q');
   if ([...route.options].some(option => option.value === initialRoute)) route.value = initialRoute;
@@ -130,8 +191,11 @@
         const option = html(station, 'option', stop.parent_station_name || stop.name);
         option.value = stop.stop_id;
       }
-      if (data.stations.some(stop => stop.stop_id === preferredStop[data.route]))
-        station.value = preferredStop[data.route];
+      const destination = requestedStop === 'rojas'
+        ? data.stations.find(stop => stop.parent_station_name?.includes('Av. Rojas'))?.stop_id
+        : requestedStop || preferredStop[data.route];
+      if (data.stations.some(stop => stop.stop_id === destination)) station.value = destination;
+      requestedStop = null;
     }
     arrivals.replaceChildren();
     const now = Date.now() / 1000;
@@ -157,8 +221,92 @@
     }
   }
 
-  station.addEventListener('change', () => {
-    if (currentData) renderArrivals(currentData, [...plotted.values()]);
+  function updateUrl() {
+    const url = new URL(location.href);
+    url.searchParams.set('q', route.value);
+    if (station.value) url.searchParams.set('stop', station.value);
+    else url.searchParams.delete('stop');
+    history.replaceState(null, '', url);
+  }
+
+  function chooseStop(id) {
+    if (![...station.options].some(option => option.value === id)) return;
+    station.value = id;
+    updateUrl();
+    if (currentData) render(currentData);
+  }
+
+  function openStop(code, id) {
+    if (route.value === code && staticRoute?.route === code) {
+      const target = id === 'rojas'
+        ? staticRoute.stations.find(stop => stop.parent_station_name?.includes('Av. Rojas'))?.stop_id
+        : id;
+      if (target) chooseStop(target);
+      else comparisonResults.textContent = 'Esta ruta no tiene parada en Av. Rojas en este sentido.';
+      return;
+    }
+    requestedStop = id;
+    route.value = code;
+    changeRoute();
+  }
+
+  station.addEventListener('change', () => chooseStop(station.value));
+  document.querySelectorAll('[data-route][data-stop]').forEach(button =>
+    button.addEventListener('click', () => openStop(button.dataset.route, button.dataset.stop)));
+  document.querySelector('#rojas').addEventListener('click', () => openStop(route.value, 'rojas'));
+  focusButton.addEventListener('click', () => {
+    focused = !focused;
+    focusButton.setAttribute('aria-pressed', String(focused));
+    focusButton.textContent = focused ? 'Ver recorrido completo' : 'Centrar paradero';
+    if (currentData) render(currentData);
+  });
+
+  comparison.addEventListener('click', async () => {
+    comparison.disabled = true;
+    comparisonResults.textContent = 'Consultando K86 y K23…';
+    try {
+      const rows = await Promise.allSettled([
+        ['K86', '73076', 'Séptima con Calle 40'], ['K23', '74245', 'Av. 39 temporal']
+      ].map(async ([code, stopId, label]) => {
+        const data = await getFleet({q: code, limit: '50'}, AbortSignal.timeout(15000));
+        if (currentData?.route === code) {
+          for (const bus of data.vehicles) {
+            const onScreen = plotted.get(bus.vehicle_id);
+            if (onScreen?.reported_at !== bus.reported_at) continue;
+            for (const stop of bus.upcoming_stations) {
+              const live = onScreen.upcoming_stations.find(s => s.stop_id === stop.stop_id &&
+                                                               s.stop_sequence === stop.stop_sequence);
+              stop.arrival ||= live?.arrival;
+            }
+          }
+        }
+        const candidates = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false)
+          .flatMap(bus => bus.upcoming_stations.filter(stop => stop.stop_id === stopId));
+        const now = Date.now() / 1000;
+        const estimated = candidates.filter(stop => stop.arrival?.arrival_at > now)
+          .sort((a, b) => a.arrival.arrival_at - b.arrival.arrival_at)[0];
+        const nearest = candidates.filter(stop => stop.route_distance_m > 0)
+          .sort((a, b) => a.route_distance_m - b.route_distance_m)[0];
+        return {code, label, estimated, nearest};
+      }));
+      comparisonResults.replaceChildren();
+      const list = html(comparisonResults, 'ul', '');
+      rows.forEach((row, index) => {
+        if (row.status !== 'fulfilled') {
+          html(list, 'li', (index ? 'K23' : 'K86') + ' · consulta no disponible');
+          return;
+        }
+        const {code, label, estimated, nearest} = row.value;
+        const item = html(list, 'li', code + ' · ' + label + ' · ');
+        if (estimated) countdown(html(item, 'strong', ''), estimated.arrival.arrival_at,
+                                 sourceLabel(estimated.arrival.source));
+        else html(item, 'span', nearest ? 'sin ETA · último GPS a ' + nearest.route_distance_m + ' m'
+                                          : 'sin ETA vigente');
+      });
+      html(comparisonResults, 'p', 'Compara el tiempo del bus con lo que te falta caminar hasta cada paradero.');
+    } finally {
+      comparison.disabled = false;
+    }
   });
 
   setInterval(() => {
@@ -169,7 +317,8 @@
     const age = newest ? Math.max(0, Math.round(Date.now() / 1000 - newest)) : null;
     status.textContent = plotted.size + ' buses · ' +
       (age == null ? 'sin GPS reciente' : 'GPS más reciente hace ' + age + ' s') +
-      ' · feed de las ' + clock.format(currentData.feed_timestamp * 1000);
+      ' · lote ' + clock.format(currentData.feed_timestamp * 1000) +
+      (checkedAt ? ' · consulta ' + clock.format(checkedAt) : '');
   }, 1000);
 
   function render(data) {
@@ -182,6 +331,7 @@
     plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
     currentData = data;
     renderArrivals(data, vehicles);
+    const activeStop = data.stations.find(stop => stop.stop_id === station.value);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
     const shapes = Object.values(data.shapes);
@@ -194,10 +344,25 @@
       const scale = Math.min(680 / Math.max(width, 0.001), 560 / Math.max(height, 0.001));
       const point = (lat, lon) => [380 + (lon - minLon - width / 2) * scale,
                                   320 - (lat - minLat - height / 2) * scale];
+      if (focused && activeStop) {
+        const [x,y] = point(activeStop.latitude, activeStop.longitude);
+        map.setAttribute('viewBox', [x - 125, y - 105, 250, 210].join(' '));
+      } else map.setAttribute('viewBox', '0 0 760 640');
       for (const shape of shapes) svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
       for (const stop of data.stations) {
         const [cx, cy] = point(stop.latitude, stop.longitude);
-        svg('circle', {cx, cy, r: 3}, stop.parent_station_name || stop.name);
+        const label = stop.parent_station_name || stop.name;
+        const active = stop === activeStop;
+        const marker = svg('circle', {cx, cy, r: active ? 6 : 4, role: 'button',
+          tabindex: '0', class: active ? 'stop active' : 'stop', 'aria-label': label}, label);
+        marker.onclick = () => chooseStop(stop.stop_id);
+        marker.onkeydown = event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            chooseStop(stop.stop_id);
+          }
+        };
+        if (active) svg('text', {x: cx + 9, y: cy - 8}, '').textContent = label;
       }
       for (const current of vehicles) {
         const [cx, cy] = point(current.latitude, current.longitude);
@@ -256,6 +421,12 @@
     }
   }
 
+  async function getFleet(params, signal) {
+    const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal});
+    if (!response.ok) throw new Error('Feed unavailable');
+    return response.json();
+  }
+
   async function refresh() {
     clearTimeout(timer);
     if (controller) controller.abort();
@@ -263,22 +434,20 @@
     const request = new AbortController();
     controller = request;
     const code = route.value;
-    let refreshSeconds = 15;
-    async function get(params) {
-      const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal: request.signal});
-      if (!response.ok) throw new Error('Feed unavailable');
-      return response.json();
-    }
+    let refreshSeconds = 10;
+    refreshButton.disabled = true;
     try {
       if (staticRoute?.route !== code) {
-        const data = await get({q: code, view: 'route'});
+        const data = await getFleet({q: code, view: 'route'}, request.signal);
         if (request.signal.aborted) return;
         staticRoute = data;
         render({...staticRoute, vehicles: []});
+        updateUrl();
       }
-      const live = await get({q: code, limit: '50'});
+      const live = await getFleet({q: code, limit: '50'}, request.signal);
       refreshSeconds = live.refresh_seconds || refreshSeconds;
       if (!request.signal.aborted) {
+        checkedAt = Date.now();
         track(live);
         render({...live, ...staticRoute});
       }
@@ -288,11 +457,14 @@
         status.textContent = 'Datos en vivo no disponibles. Reintentando.';
       }
     } finally {
-      if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh, refreshSeconds * 1000);
+      if (!request.signal.aborted) {
+        refreshButton.disabled = false;
+        if (!document.hidden) timer = setTimeout(refresh, refreshSeconds * 1000);
+      }
     }
   }
 
-  route.addEventListener('change', () => {
+  function changeRoute() {
     selected = null;
     currentData = null;
     gpsWindow.clear();
@@ -303,7 +475,9 @@
     heading.textContent = 'Vehículos';
     status.textContent = 'Consultando posiciones oficiales…';
     refresh();
-  });
+  }
+  route.addEventListener('change', () => { requestedStop = null; changeRoute(); });
+  refreshButton.addEventListener('click', refresh);
   document.addEventListener('visibilitychange', refresh);
   refresh();
 </script>
