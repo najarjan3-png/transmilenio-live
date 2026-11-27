@@ -1,4 +1,5 @@
 """Protected, read-only official GTFS fleet endpoint."""
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hmac
@@ -14,7 +15,7 @@ from urllib.request import urlopen
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api._tracking import catalog, enrich, fresh, geometry, occupancy, station, trip_key, updates_for
+from api._tracking import catalog, enrich, fresh, geometry, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
@@ -172,7 +173,6 @@ def query(code, limit=20):
         item = {"vehicle_id": key, "route_id": vehicle.trip.route_id,
                 "latitude": vehicle.position.latitude, "longitude": vehicle.position.longitude,
                 "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now - vehicle.timestamp)),
-                "occupancy": occupancy(vehicle) if fresh(vehicle.timestamp, now) else None,
                 "fresh": fresh(vehicle.timestamp, now), "stop_id": vehicle.stop_id or None,
                 "station_status": rt.VehiclePosition.VehicleStopStatus.Name(vehicle.current_status)}
         enrich(item, vehicle, by_trip.get(trip_key(vehicle)), now, data)
@@ -192,6 +192,63 @@ def query(code, limit=20):
             "refresh_seconds": REFRESH_SECONDS, "count": len(vehicles) if code in DUAL_CODES else len(found),
             "vehicles": vehicles[:limit],
             "note": "Positions are reported. ETA may be absent or estimated from recent GPS progress."}
+
+
+@lru_cache(maxsize=1)
+def corridors():
+    data = json.loads((Path(__file__).resolve().parents[1] / "corridors.json").read_text(encoding="utf-8"))
+    grid = defaultdict(list)
+    for key, points in data["shapes"].items():
+        corridor = key.rsplit(":", 1)[0]
+        for (lat, lon), (end_lat, end_lon) in zip(points, points[1:]):
+            dx, dy = (end_lon - lon) * 110830, (end_lat - lat) * 111195
+            length = dx * dx + dy * dy
+            if not length:
+                continue
+            segment = corridor, lat, lon, dx, dy, length
+            for row in range(math.floor((min(lat, end_lat) - .00065) * 500),
+                             math.floor((max(lat, end_lat) + .00065) * 500) + 1):
+                for col in range(math.floor((min(lon, end_lon) - .00065) * 500),
+                                 math.floor((max(lon, end_lon) + .00065) * 500) + 1):
+                    grid[row, col].append(segment)
+    return data, grid
+
+
+def nearest_corridor(lat, lon, grid):
+    candidates = grid.get((math.floor(lat * 500), math.floor(lon * 500)), ())
+    best, nearest = 65 ** 2, None
+    for name, start_lat, start_lon, dx, dy, length in candidates:
+        x, y = (lon - start_lon) * 110830, (lat - start_lat) * 111195
+        fraction = max(0, min(1, (x * dx + y * dy) / length))
+        offset = (x - fraction * dx) ** 2 + (y - fraction * dy) ** 2
+        if offset < best:
+            best, nearest = offset, name
+    return nearest
+
+
+def integrated_map(view):
+    data, grid = corridors()
+    result = {"route": "CORREDORES", "display_label": "Autonorte · NQS Central · Séptima · Calle 26",
+              "stations": []}
+    if view in ("route", ""):
+        result["shapes"] = data["shapes"]
+    if view == "route":
+        return result
+    feed = recent_feed(SOURCE)
+    now = time.time()
+    buses = []
+    for key, vehicle in reports(feed, data["routes"], now):
+        if not fresh(vehicle.timestamp, now):
+            continue
+        lat, lon = vehicle.position.latitude, vehicle.position.longitude
+        name = nearest_corridor(lat, lon, grid)
+        if name:
+            route_id = vehicle.trip.route_id
+            buses.append({"vehicle_id": key, "route_code": data["routes"][route_id],
+                          "corridor": name, "latitude": lat, "longitude": lon,
+                          "reported_at": vehicle.timestamp, "fresh": True, "upcoming_stations": []})
+    return {**result, "ok": True, "source": SOURCE, "feed_timestamp": feed.header.timestamp,
+            "refresh_seconds": REFRESH_SECONDS, "vehicles": buses, "count": len(buses)}
 
 
 class handler(BaseHTTPRequestHandler):
@@ -230,6 +287,11 @@ class handler(BaseHTTPRequestHandler):
             page = Path(__file__).resolve().parents[1] / "tracker.html"
             return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
         code = params.get("q", [""])[0].strip().upper()
+        if code == "CORREDORES":
+            try:
+                return self.reply(200, integrated_map(params.get("view", [""])[0]))
+            except (OSError, ValueError):
+                return self.reply(502, {"ok": False, "error": "official_feed_unavailable"})
         supported = sorted(set(catalog()["routes"].values()) - {"MK86", "M86-K86"})
         if code not in supported:
             return self.reply(400, {"ok": False, "error": "unsupported_route", "supported": supported})

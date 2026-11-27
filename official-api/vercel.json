@@ -3,7 +3,7 @@
   "functions": {
     "api/fleet.py": {
       "maxDuration": 30,
-      "includeFiles": "{catalog.b64,tracker.html,api/_tracking.py}"
+      "includeFiles": "{catalog.b64,corridors.json,tracker.html,api/_tracking.py}"
     }
   }
 }

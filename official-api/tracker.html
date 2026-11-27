@@ -9,6 +9,7 @@
     background: #10151d; color: #f1f5fc; --panel: #171f2c; --border: #303c50;
     --muted: #b0bfd3; --route: #9caeec; --bus: #ff807e; --stop: #74e4d0;
   }
+  [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   body { max-width: 1250px; margin: auto; padding: clamp(.85rem, 3vw, 2rem); }
   header, .toolbar, .map-tools, .shortcuts { display: flex; gap: .65rem 1rem; flex-wrap: wrap; align-items: center; }
@@ -61,9 +62,14 @@
   <section class="panel" aria-label="Llegadas por paradero">
     <div class="toolbar">
       <label for="route">Ruta</label>
-      <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
+      <select id="route"><option value="CORREDORES">Mapa integrado</option><option selected>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
       <label for="station">Llegadas a</label>
       <select id="station"></select>
+    </div>
+    <div id="corridor-tools" class="toolbar" hidden>
+      <label for="corridor">Corredor</label>
+      <select id="corridor"><option value="">Todos</option><option>Autonorte</option><option>NQS Central</option><option>Séptima</option><option>Calle 26</option></select>
+      <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
     </div>
     <div class="shortcuts" aria-label="Paraderos frecuentes">
       <button data-route="K86" data-stop="73076">Javeriana · Séptima</button>
@@ -100,6 +106,13 @@
   const routeLabel = document.querySelector('#route-label');
   const station = document.querySelector('#station');
   const traffic = document.querySelector('#traffic');
+  const corridorTools = document.querySelector('#corridor-tools');
+  const corridor = document.querySelector('#corridor');
+  const lineFilter = document.querySelector('#line-filter');
+  const colors = {'Autonorte': '#79cdff', 'NQS Central': '#deafff', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70'};
+  for (const filter of [corridor, lineFilter]) filter.addEventListener('change', () => {
+    if (currentData?.route === 'CORREDORES') render(currentData);
+  });
   const arrivals = document.querySelector('#arrivals');
   const preferredStop = {K86: '73076', K23: '74245', M86: '73073', '17-3': '53505', K301: '50372'};
   const refreshButton = document.querySelector('#refresh');
@@ -225,7 +238,7 @@
     if (predictions.length) {
       const list = html(arrivals, 'ul', '');
       for (const {bus, stop} of predictions.slice(0, 3)) {
-        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ' + (bus.occupancy || 'ocupación sin dato') + ' · ');
+        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ');
         showArrival(html(row, 'strong', ''), stop.arrival);
       }
     } else if (data.feed_timestamp) {
@@ -344,7 +357,23 @@
     map.replaceChildren();
     detail.replaceChildren();
     routeLabel.textContent = data.display_label || "";
-    const vehicles = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false);
+    const integrated = data.route === 'CORREDORES';
+    corridorTools.hidden = !integrated;
+    station.hidden = arrivals.hidden = integrated;
+    document.querySelector('label[for="station"]').hidden = integrated;
+    focusButton.hidden = integrated;
+    let vehicles = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false);
+    if (integrated) {
+      const selectedLine = lineFilter.value;
+      vehicles = vehicles.filter(bus => !corridor.value || bus.corridor === corridor.value);
+      const lines = [...new Set(vehicles.map(bus => bus.route_code))].sort((a,b) => a.localeCompare(b, 'es', {numeric:true}));
+      lineFilter.replaceChildren();
+      html(lineFilter, 'option', 'Todas').value = '';
+      if (selectedLine && !lines.includes(selectedLine)) lines.push(selectedLine);
+      for (const line of lines) html(lineFilter, 'option', line).value = line;
+      lineFilter.value = selectedLine;
+      vehicles = vehicles.filter(bus => !selectedLine || bus.route_code === selectedLine);
+    }
     const previous = plottedRoute === data.route ? plotted : new Map();
     plottedRoute = data.route;
     plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
@@ -353,15 +382,16 @@
       .filter(speed => Number.isFinite(speed)).sort((a, b) => a - b);
     const middle = Math.floor(samples.length / 2);
     const median = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
-    traffic.textContent = samples.length >= 3
+    traffic.textContent = integrated ? '' : samples.length >= 3
       ? 'Ritmo de la ruta · ' + Math.round(median) + ' km/h (mediana de ' + samples.length + ' buses en movimiento)'
       : data.feed_timestamp ? 'Ritmo de la ruta · faltan reportes GPS consecutivos' : '';
-    renderArrivals(data, vehicles);
+    if (!integrated) renderArrivals(data, vehicles);
     const activeStop = data.stations.find(stop => stop.stop_id === station.value);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
-    const shapes = Object.values(data.shapes);
-    const points = [...shapes.flat(), ...data.stations.map(s => [s.latitude, s.longitude])];
+    const shapes = Object.entries(data.shapes).filter(([id]) =>
+      !integrated || !corridor.value || id.startsWith(corridor.value + ':'));
+    const points = [...shapes.flatMap(([, points]) => points), ...data.stations.map(s => [s.latitude, s.longitude])];
     if (points.length) {
       const latitudes = points.map(p => p[0]);
       const longitudes = points.map(p => p[1]);
@@ -374,7 +404,10 @@
         const [x,y] = point(activeStop.latitude, activeStop.longitude);
         map.setAttribute('viewBox', [x - 125, y - 105, 250, 210].join(' '));
       } else map.setAttribute('viewBox', '0 0 760 640');
-      for (const shape of shapes) svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
+      for (const [id, shape] of shapes) {
+        const line = svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
+        if (integrated) line.style.stroke = colors[id.split(':')[0]];
+      }
       for (const stop of data.stations) {
         const [cx, cy] = point(stop.latitude, stop.longitude);
         const label = stop.parent_station_name || stop.name;
@@ -392,8 +425,8 @@
       }
       for (const current of vehicles) {
         const [cx, cy] = point(current.latitude, current.longitude);
-        const label = 'Bus ' + current.vehicle_id;
-        const marker = svg('circle', {cx, cy, r: 7, class: current === bus ? 'bus selected' : 'bus',
+        const label = (current.route_code ? current.route_code + ' · ' : '') + 'Bus ' + current.vehicle_id;
+        const marker = svg('circle', {cx, cy, r: integrated ? 4 : 7, class: current === bus ? 'bus selected' : 'bus',
                                       role: 'button', tabindex: '0', 'aria-label': label}, label);
         const before = previous.get(current.vehicle_id);
         if (before && before.reported_at < current.reported_at && !reduceMotion.matches) {
@@ -412,7 +445,7 @@
     }
     if (bus) {
       html(detail, 'button', 'Todos los vehículos').onclick = () => { selected = null; render(data); };
-      html(detail, 'p', 'Ocupación · ' + (bus.occupancy || 'sin dato oficial'));
+      if (bus.corridor) html(detail, 'p', bus.route_code + ' · ' + bus.corridor);
       if (Number.isFinite(bus.observed_speed_kmh))
         html(detail, 'p', 'Velocidad observada · ' + bus.observed_speed_kmh + ' km/h');
       html(detail, 'p', 'Reporte GPS · ' + clock.format(bus.reported_at * 1000));
@@ -435,10 +468,11 @@
         if (arrival) showArrival(html(row, 'strong', ''), arrival);
         else html(row, 'span', 'sin estimación');
       }
-      if (!upcoming.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
+      if (!upcoming.length && !integrated) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
     } else {
-      for (const current of vehicles) {
-        html(detail, 'button', 'Bus ' + current.vehicle_id).onclick = () => {
+      if (integrated) html(detail, 'p', vehicles.length + ' buses cerca del trazado oficial. Usa los filtros o toca un marcador.');
+      for (const current of (integrated ? vehicles.slice(0, 40) : vehicles)) {
+        html(detail, 'button', (current.route_code ? current.route_code + ' · ' : '') + 'Bus ' + current.vehicle_id).onclick = () => {
           selected = current.vehicle_id; render(data);
         };
       }
@@ -498,6 +532,8 @@
     selected = null;
     currentData = null;
     traffic.textContent = "";
+    corridor.value = '';
+    lineFilter.replaceChildren();
     gpsWindow.clear();
     station.replaceChildren();
     arrivals.replaceChildren();
