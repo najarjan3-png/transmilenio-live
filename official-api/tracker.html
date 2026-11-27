@@ -71,6 +71,7 @@
   .avoid-choice select { width: 100%; min-height: 36px; padding: .3rem .5rem; }
   .avoid-choice select.avoided { border-color: var(--stop); }
   #plan-form input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--stop); }
+  .plan-toggle { font-size: .9rem; cursor: pointer; }
   .plan-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
   .plan-actions label { margin-right: auto; font-size: .9rem; }
   .plan-actions button[type="submit"] { color: #102723; background: var(--stop); border-color: var(--stop); font-weight: 750; }
@@ -132,6 +133,7 @@
         <label>Segunda vía (opcional) <input id="via2" list="network-stations" placeholder="Otra conexión"></label>
       </div>
       <datalist id="network-stations"></datalist>
+      <label class="plan-toggle"><input type="checkbox" id="avoid-caracas-first"> Evitar Caracas solo en el primer tramo de ida</label>
       <details class="plan-extra">
         <summary>Troncales a evitar</summary>
         <p>Colores y letras de la <a href="https://www.transmilenio.gov.co/index.php/files/c263614f-6156-411a-95d7-2af0b734a938/01a01662-b84c-7147-9c6b-cea5807eaddf/Guia-General-de-viaje-de-TransMilenio-a-corte-de-agosto-2026.pdf" target="_blank" rel="noopener noreferrer">guía oficial de TransMilenio</a>.</p>
@@ -632,6 +634,13 @@
   const stage = document.querySelector('#stage');
   const feeder = document.querySelector('#feeder');
   const feederLabel = document.querySelector('#feeder-label');
+  const caracasFirst = document.querySelector('#avoid-caracas-first');
+  caracasFirst.addEventListener('change', () => {
+    if (!caracasFirst.checked) return;
+    const direction = document.querySelector('[data-corridor="Caracas"]');
+    direction.value = direction.value === 'both' || direction.value === 'back' ? 'back' : 'none';
+    direction.classList.toggle('avoided', direction.value !== 'none');
+  });
   const roundTrip = document.querySelector('#round-trip');
   const avoidance = document.querySelector('#avoid-choices');
   const officialZones = [
@@ -668,6 +677,7 @@
       html(direction, 'option', text).value = value;
     }
     direction.addEventListener('change', () => {
+      if (name === 'Caracas' && ['out', 'both'].includes(direction.value)) caracasFirst.checked = false;
       direction.classList.toggle('avoided', direction.value !== 'none');
       if (direction.value === 'back' || direction.value === 'both') roundTrip.checked = true;
     });
@@ -743,6 +753,7 @@
       const closure = document.querySelector('#closure').value;
       const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', via2:secondVia || '', closure});
       if (roundTrip.checked) params.set('return', '1');
+      if (caracasFirst.checked) params.set('avoid_caracas_first', '1');
       if (document.querySelector('#origin').value.trim() === 'Javeriana') params.set('campus_from', '1');
       if (document.querySelector('#destination').value.trim() === 'Javeriana') params.set('campus_to', '1');
       for (const select of avoidance.querySelectorAll('select')) {

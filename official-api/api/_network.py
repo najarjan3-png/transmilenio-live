@@ -78,8 +78,9 @@ def planning_graph(closure, classify):
     return graph
 
 
-def plan_choices(origin, destination, via, exclusions, classify, campus_from=False, campus_to=False, second_via=""):
+def plan_choices(origin, destination, via, exclusions, classify, campus_from=False, campus_to=False, second_via="", first_only=()):
     graph = planning_graph(frozenset(exclusions), classify)
+    first_graph = planning_graph(frozenset(exclusions) | frozenset(first_only), classify) if first_only else None
     stops = station_index()
 
     def endpoint_options(id, campus):
@@ -101,14 +102,20 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
         for end, to_walk in endpoint_options(destination, campus_to):
             points = [start, *filter(None, (via, second_via)), end]
             pairs = list(zip(points, points[1:]))
-            base = [plan_leg(a, b, graph) for a, b in pairs]
+            def solve(index, a, b, avoid=""):
+                if index == 0 and first_graph is not None:
+                    if via or second_via:
+                        return plan_leg(a, b, first_graph, avoid)
+                    return plan_leg(a, b, graph, avoid, initial_graph=first_graph)
+                return plan_leg(a, b, graph, avoid)
+            base = [solve(i, a, b) for i, (a, b) in enumerate(pairs)]
             if any(leg is None for leg in base):
                 continue
             variants = [base]
             for index, (a, b) in enumerate(pairs):
                 for code in dict.fromkeys(step.get("route") for step in base[index]):
                     if code:
-                        replacement = plan_leg(a, b, graph, code)
+                        replacement = solve(index, a, b, code)
                         if replacement is not None:
                             variants.append([*base[:index], replacement, *base[index + 1:]])
             for variant in variants:
@@ -127,30 +134,42 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
     return sorted(found.values(), key=rank)[:4]
 
 
-def plan_leg(origin, destination, graph, avoid_route=""):
-    start, goal = (origin,), (destination,)
+def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
+    start = ((origin,), 0 if initial_graph is not None else 2)
+    goal = (destination,)
     queue, best, parents = [(0, start)], {start: 0}, {}
+    finish = None
     while queue:
-        cost, node = heapq.heappop(queue)
+        cost, state = heapq.heappop(queue)
+        node, phase = state
         if node == goal:
+            finish = state
             break
-        if best[node] != cost:
+        if best[state] != cost:
             continue
-        for target, weight, ride in graph.get(node, ()):
+        edges = (initial_graph if phase < 2 else graph).get(node, ())
+        for target, weight, ride in edges:
             if ride and ride[0] == avoid_route:
                 continue
+            next_phase = phase
+            if phase == 0 and ride and ride[0] != "walk":
+                next_phase = 1
+            elif phase == 1 and len(node) == 3 and len(target) == 1:
+                next_phase = 2
+            target_state = (target, next_phase)
             total = cost + weight
-            if total >= best.get(target, float("inf")):
+            if total >= best.get(target_state, float("inf")):
                 continue
-            best[target] = total
-            parents[target] = node, ride
-            heapq.heappush(queue, (total, target))
-    if goal not in best:
+            best[target_state] = total
+            parents[target_state] = state, ride
+            heapq.heappush(queue, (total, target_state))
+    if finish is None:
         return None
     steps = []
-    node = goal
-    while node != start:
-        node, ride = parents[node]
+    state = finish
+    while state != start:
+        node, _ = state
+        state, ride = parents[state]
         steps.append((node, ride))
     rides = []
     stations = station_index()
