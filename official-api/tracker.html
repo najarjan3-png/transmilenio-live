@@ -54,11 +54,30 @@
   dialog { background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: 1rem; padding: 2rem; }
   dialog::backdrop { background: #080b12cc; }
   #planner { margin-top: .85rem; }
-  #plan-form fieldset { border: 1px solid var(--border); border-radius: .55rem; }
-  #plan-form fieldset label { display: inline-block; margin-right: .6rem; font-size: .85rem; }
-  #planner summary { cursor: pointer; font-weight: 650; }
-  #plan-form { margin-top: .75rem; }
-  #plan-form input:not([type="checkbox"]) { width: min(14rem, 65vw); }
+  #planner { padding: clamp(.9rem, 3vw, 1.35rem); background: #151e2b; }
+  #planner > summary { cursor: pointer; font-weight: 700; }
+  #plan-form { display: grid; gap: .85rem; margin-top: 1rem; }
+  .plan-row { display: grid; gap: .7rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-row > label { display: grid; gap: .3rem; min-width: 0; font-size: .9rem; }
+  .plan-row input, .plan-row select { width: 100%; min-width: 0; }
+  .plan-extra { border: 1px solid var(--border); border-radius: .65rem; padding: .65rem .8rem; }
+  .plan-extra summary { cursor: pointer; color: var(--muted); }
+  .plan-extra[open] > summary { margin-bottom: .7rem; }
+  #plan-form fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
+  #plan-form fieldset legend { font-size: .82rem; color: var(--muted); padding: 0; margin-bottom: .35rem; }
+  #plan-form fieldset label { display: inline-flex; align-items: center; gap: .35rem; margin: .18rem .32rem .18rem 0;
+    font-size: .82rem; border: 1px solid var(--border); padding: .16rem .5rem; border-radius: 1rem; cursor: pointer; }
+  #plan-form input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--stop); }
+  #plan-form fieldset label:has(input:checked) { border-color: var(--stop); color: var(--stop); }
+  .plan-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+  .plan-actions label { margin-right: auto; font-size: .9rem; }
+  .plan-actions button[type="submit"] { color: #102723; background: var(--stop); border-color: var(--stop); font-weight: 750; }
+  #plan-result > h2 { margin-top: .9rem; }
+  #plan-result > ol { background: #1b2738; border-radius: .6rem; padding: .45rem .6rem .45rem 1.8rem; }
+  #plan-result details { margin-top: .65rem; }
+  #plan-result summary { cursor: pointer; color: var(--stop); }
+  #corridor-legend { display: flex; flex-wrap: wrap; gap: .25rem .65rem; flex-basis: 100%; font-size: .78rem; }
+  .corridor-ten { stroke: #58e8da; stroke-width: 4; opacity: 1; }
   footer { margin-top: .7rem; font-size: .88rem; }
   @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } #detail { max-height: 310px; } }
 </style>
@@ -97,25 +116,35 @@
   </section>
   <details class="panel" id="planner">
     <summary>Planear viaje y simular cierres</summary>
-    <form id="plan-form" class="toolbar">
-      <label>Desde <input id="origin" list="network-stations" required></label>
-      <label>Vía (opcional) <input id="via" list="network-stations"></label>
-      <label>Segunda vía (opcional) <input id="via2" list="network-stations"></label>
-      <label>Hasta <input id="destination" list="network-stations" required></label>
+    <form id="plan-form">
+      <div class="plan-row">
+        <label>Desde <input id="origin" list="network-stations" placeholder="Dónde estás" required></label>
+        <label>Hasta <input id="destination" list="network-stations" placeholder="Adónde vas" required></label>
+      </div>
+      <div class="plan-actions" aria-label="Lugares frecuentes">
+        <button type="button" data-place="Javeriana">Javeriana</button>
+        <button type="button" data-place="Casa">Casa</button>
+      </div>
+      <div class="plan-row">
+        <label>Vía (opcional) <input id="via" list="network-stations" placeholder="Estación de conexión"></label>
+        <label>Segunda vía (opcional) <input id="via2" list="network-stations" placeholder="Otra conexión"></label>
+      </div>
       <datalist id="network-stations"></datalist>
-      <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
-      <fieldset id="avoid-out"><legend>Evitar en la ida</legend></fieldset>
-      <label><input type="checkbox" id="round-trip"> Calcular regreso</label>
-      <fieldset id="avoid-back" hidden><legend>Evitar en el regreso</legend></fieldset>
-      <label>Momento <select id="stage"><option value="home">CASA</option><option value="campus">JAVERIANA</option><option value="feeder-out">ALIMENTADOR IDA</option><option value="feeder-back">ALIMENTADOR REGRESO</option><option value="before" selected>Antes de abordar</option><option value="station">En la estación</option><option value="bus">En el bus</option></select></label>
-      <label id="feeder-label" hidden>Alimentador <select id="feeder"><option value="">Elige ruta</option><option>17-3</option><option>K301</option></select></label>
-      <button type="submit">Buscar ruta</button>
-      
+      <details class="plan-extra">
+        <summary>Troncales a evitar</summary>
+        <fieldset id="avoid-out"><legend>Ida</legend></fieldset>
+        <fieldset id="avoid-back" hidden><legend>Regreso (opcional)</legend></fieldset>
+      </details>
+      <div class="plan-row">
+        <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
+        <label>Momento <select id="stage"><option value="home">CASA</option><option value="campus">JAVERIANA</option><option value="feeder-out">ALIMENTADOR IDA</option><option value="feeder-back">ALIMENTADOR REGRESO</option><option value="before" selected>Antes de abordar</option><option value="station">En la estación</option><option value="bus">En el bus</option></select></label>
+        <label id="feeder-label" hidden>Alimentador <select id="feeder"><option value="">Elige ruta</option><option>17-3</option><option>K301</option></select></label>
+      </div>
+      <div class="plan-actions">
+        <label><input type="checkbox" id="round-trip"> Calcular regreso</label>
+        <button type="submit">Buscar ruta</button>
+      </div>
     </form>
-    <div class="shortcuts" aria-label="Lugares frecuentes">
-      <button type="button" data-place="Javeriana" data-station="9116">Javeriana</button>
-      <button type="button" data-place="Casa" data-station="50372">Casa</button>
-    </div>
     <div id="plan-result" aria-live="polite"></div>
   </details>
   <div class="layout">
@@ -149,15 +178,16 @@
   const lineFilter = document.querySelector('#line-filter');
   const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#4677bd', 'Américas': '#ff6262', 'Tunal': '#ffa15e', 'Usme': '#ffa15e',
     'Suba': '#f6e254', 'Autosur': '#79cdff', 'Soacha': '#79cdff', 'Eje Ambiental': '#b5b1a0',
-    'Carrera 10': '#82d5cf', 'Ciudad de Cali': '#ff6262', 'Av. 68': '#88a7ba'};
+    'Carrera 10': '#58e8da', 'Ciudad de Cali': '#ff6262', 'Av. 68': '#88a7ba'};
   const legend = document.querySelector('#corridor-legend');
   for (const [label, color] of Object.entries(colors)) {
     const filterOption = document.createElement('option');
-    filterOption.textContent = label;
+    filterOption.value = label;
+    filterOption.textContent = label === 'Carrera 10' ? 'Décima' : label;
     corridor.append(filterOption);
     const item = document.createElement('span');
     item.style.color = color;
-    item.textContent = '● ' + (label === 'Av. 68' ? 'Av. 68 (tramo de referencia)' : label) + '  ';
+    item.textContent = '● ' + (label === 'Av. 68' ? 'Av. 68 (tramo de referencia)' : filterOption.textContent) + '  ';
     legend.append(item);
   }
   corridor.addEventListener('change', () => {
@@ -462,11 +492,12 @@
         const [x,y] = point(activeStop.latitude, activeStop.longitude);
         map.setAttribute('viewBox', [x - 125, y - 105, 250, 210].join(' '));
       } else map.setAttribute('viewBox', '0 0 760 640');
-      for (const [id, shape] of shapes) {
+      for (const [id, shape] of shapes.sort(([a], [b]) => Number(a.startsWith('Carrera 10:')) - Number(b.startsWith('Carrera 10:')))) {
         const line = svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
         if (integrated) {
           const name = id.split(':')[0];
           line.style.stroke = colors[name];
+          if (name === 'Carrera 10') line.classList.add('corridor-ten');
           if (name === 'Av. 68') line.style.strokeDasharray = '5 4';
         }
       }
@@ -703,15 +734,15 @@
         };
         html(planResult, 'p', 'Simulación de cierre en ' + closure + ' · ' + guidance[stage]);
       }
-      function showLegs(legs, label) {
-        if (label) html(planResult, 'h2', label);
+      function showLegs(legs, label, container = planResult) {
+        if (label) html(container, 'h2', label);
         if (!legs) {
-          html(planResult, 'p', 'No se encontró conexión con esos puntos y corredores excluidos.');
+          html(container, 'p', 'No se encontró conexión con esos puntos y corredores excluidos.');
           return;
         }
         for (const [index, leg] of legs.entries()) {
-          if (legs.length > 1) html(planResult, 'h2', 'Tramo ' + (index + 1));
-          const list = html(planResult, 'ol', '');
+          if (legs.length > 1) html(container, 'h2', 'Tramo ' + (index + 1));
+          const list = html(container, 'ol', '');
           let boarded = false;
           for (const ride of leg) {
             if (ride.kind === 'walk') {
@@ -723,16 +754,20 @@
               boarded = true;
             }
           }
-          if (!leg.length) html(planResult, 'p', 'Ya estás en la estación de este tramo.');
+          if (!leg.length) html(container, 'p', 'Ya estás en la estación de este tramo.');
         }
       }
       showLegs(data.legs, roundTrip.checked ? 'Ida' : '');
-      for (const [index, legs] of (data.alternatives || []).entries())
-        showLegs(legs, 'Alternativa de ida ' + (index + 1));
+      function showAlternatives(choices, direction) {
+        if (!choices?.length) return;
+        const details = html(planResult, 'details', '');
+        html(details, 'summary', 'Ver ' + choices.length + ' alternativas de ' + direction);
+        choices.forEach((legs, index) => showLegs(legs, 'Opción ' + (index + 2), details));
+      }
+      showAlternatives(data.alternatives, 'ida');
       if (roundTrip.checked) {
         showLegs(data.return_legs, 'Regreso');
-        for (const [index, legs] of (data.return_alternatives || []).entries())
-          showLegs(legs, 'Alternativa de regreso ' + (index + 1));
+        showAlternatives(data.return_alternatives, 'regreso');
       }
       html(planResult, 'p', 'Recorrido del GTFS. El filtro evita paradas del corredor seleccionado. Verifica el horario y la operación antes de abordar.');
     } catch {
