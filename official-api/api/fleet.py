@@ -369,20 +369,24 @@ class handler(BaseHTTPRequestHandler):
             second_via = params.get("via2", [""])[0]
             closure = params.get("closure", [""])[0]
             outward = set(params.get("avoid", []))
-            first_only = {"Caracas"} if params.get("avoid_caracas_first") == ["1"] else set()
+            first_only = set(params.get("avoid_first", []))
+            if params.get("avoid_caracas_first") == ["1"]:
+                first_only.add("Caracas")
+            no_alight = set(params.get("no_alight", []))
+            no_alight_return = set(params.get("no_alight_return", []))
             returning = set(params.get("avoid_return", []))
             stations = station_index()
             if (origin not in stations or destination not in stations or (via and via not in stations)
                     or (second_via and second_via not in stations)
-                    or not (outward | returning | ({closure} if closure else set())) <= operational_corridors()):
+                    or not (outward | returning | first_only | no_alight | no_alight_return | ({closure} if closure else set())) <= operational_corridors()):
                 return self.reply(400, {"error": "invalid_itinerary"})
             closed = {closure} if closure else set()
             campus_from = origin == "9116" and params.get("campus_from") == ["1"]
             campus_to = destination == "9116" and params.get("campus_to") == ["1"]
-            options = plan_choices(origin, destination, via, outward | closed, classify_stop, campus_from, campus_to, second_via, first_only)
+            options = plan_choices(origin, destination, via, outward | closed, classify_stop, campus_from, campus_to, second_via, first_only, no_alight)
             result = {"legs": options[0] if options else None, "alternatives": options[1:]}
             if params.get("return") == ["1"]:
-                options = plan_choices(destination, origin, "", returning | closed, classify_stop, campus_to, campus_from)
+                options = plan_choices(destination, origin, "", returning | closed, classify_stop, campus_to, campus_from, no_alight=no_alight_return)
                 result["return_legs"] = options[0] if options else None
                 result["return_alternatives"] = options[1:]
             return self.reply(200, result)

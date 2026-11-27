@@ -64,7 +64,7 @@
   .plan-extra summary { cursor: pointer; color: var(--muted); }
   .plan-extra[open] > summary { margin-bottom: .7rem; }
   .avoid-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .35rem .85rem; }
-  .avoid-choice { display: grid; grid-template-columns: 1fr minmax(0, 8.4rem); align-items: center; gap: .5rem; font-size: .85rem; }
+  .avoid-choice { display: grid; grid-template-columns: 1fr minmax(0, 10.3rem); align-items: center; gap: .5rem; font-size: .85rem; }
   .avoid-name { display: flex; align-items: center; gap: .45rem; }
   .zone-swatch { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; flex: 0 0 1.55rem;
     border: 1px solid #ffffff50; border-radius: .25rem; font-weight: 800; font-size: .75rem; }
@@ -138,6 +138,11 @@
         <summary>Troncales a evitar</summary>
         <p>Colores y letras de la <a href="https://www.transmilenio.gov.co/index.php/files/c263614f-6156-411a-95d7-2af0b734a938/01a01662-b84c-7147-9c6b-cea5807eaddf/Guia-General-de-viaje-de-TransMilenio-a-corte-de-agosto-2026.pdf" target="_blank" rel="noopener noreferrer">guía oficial de TransMilenio</a>.</p>
         <div class="avoid-grid" id="avoid-choices"></div>
+      </details>
+      <details class="plan-extra">
+        <summary>Pasar sin bajarme</summary>
+        <p>El bus puede circular por la troncal. El planificador evita bajadas y transbordos allí.</p>
+        <div class="avoid-grid" id="no-alight-choices"></div>
       </details>
       <div class="plan-row">
         <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
@@ -635,12 +640,6 @@
   const feeder = document.querySelector('#feeder');
   const feederLabel = document.querySelector('#feeder-label');
   const caracasFirst = document.querySelector('#avoid-caracas-first');
-  caracasFirst.addEventListener('change', () => {
-    if (!caracasFirst.checked) return;
-    const direction = document.querySelector('[data-corridor="Caracas"]');
-    direction.value = direction.value === 'both' || direction.value === 'back' ? 'back' : 'none';
-    direction.classList.toggle('avoided', direction.value !== 'none');
-  });
   const roundTrip = document.querySelector('#round-trip');
   const avoidance = document.querySelector('#avoid-choices');
   const officialZones = [
@@ -660,8 +659,10 @@
     ['Soacha', 'S', 'Soacha', '#236fb8', '#fff'],
     ['Ciudad de Cali', 'Z', 'Av. Ciudad de Cali', '#9d243c', '#fff']
   ];
-  for (const [name, letter, officialName, background, foreground] of officialZones) {
-    const label = html(avoidance, 'label', '');
+  const noAlight = document.querySelector('#no-alight-choices');
+  function addCorridorChoice(panel, zone, options) {
+    const [name, letter, officialName, background, foreground] = zone;
+    const label = html(panel, 'label', '');
     label.className = 'avoid-choice';
     const title = html(label, 'span', '');
     title.className = 'avoid-name';
@@ -672,17 +673,28 @@
     html(title, 'span', officialName);
     const direction = document.createElement('select');
     direction.dataset.corridor = name;
-    for (const [value, text] of [['none', 'No evitar'], ['out', 'Solo ida'],
-                                 ['back', 'Solo regreso'], ['both', 'Ambos']]) {
-      html(direction, 'option', text).value = value;
-    }
+    for (const [value, text] of options) html(direction, 'option', text).value = value;
     direction.addEventListener('change', () => {
-      if (name === 'Caracas' && ['out', 'both'].includes(direction.value)) caracasFirst.checked = false;
       direction.classList.toggle('avoided', direction.value !== 'none');
-      if (direction.value === 'back' || direction.value === 'both') roundTrip.checked = true;
+      if (direction.value === 'back' || direction.value === 'both' || direction.value === 'first-back')
+        roundTrip.checked = true;
+      if (panel === avoidance && name === 'Caracas')
+        caracasFirst.checked = ['first', 'first-back'].includes(direction.value);
     });
     label.append(direction);
   }
+  const directionOptions = [['out', 'Solo ida'], ['back', 'Solo regreso'], ['both', 'Ambos']];
+  for (const zone of officialZones) {
+    addCorridorChoice(avoidance, zone, [['none', 'No evitar'], ['first', 'Solo primer tramo'],
+      ['first-back', 'Primer tramo y regreso'], ...directionOptions]);
+    addCorridorChoice(noAlight, zone, [['none', 'Permitir bajadas'], ...directionOptions]);
+  }
+  caracasFirst.addEventListener('change', () => {
+    const direction = avoidance.querySelector('[data-corridor="Caracas"]');
+    const keepReturn = ['first-back', 'back', 'both'].includes(direction.value);
+    direction.value = caracasFirst.checked ? (keepReturn ? 'first-back' : 'first') : (keepReturn ? 'back' : 'none');
+    direction.dispatchEvent(new Event('change'));
+  });
   function setOrigin(id) {
     const name = [...stationChoice].find(([, value]) => value === id)?.[0];
     if (name) document.querySelector('#origin').value = name;
@@ -753,14 +765,19 @@
       const closure = document.querySelector('#closure').value;
       const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', via2:secondVia || '', closure});
       if (roundTrip.checked) params.set('return', '1');
-      if (caracasFirst.checked) params.set('avoid_caracas_first', '1');
       if (document.querySelector('#origin').value.trim() === 'Javeriana') params.set('campus_from', '1');
       if (document.querySelector('#destination').value.trim() === 'Javeriana') params.set('campus_to', '1');
       for (const select of avoidance.querySelectorAll('select')) {
         const name = select.dataset.corridor;
         if (select.value === 'out' || select.value === 'both') params.append('avoid', name);
-        if (roundTrip.checked && (select.value === 'back' || select.value === 'both'))
+        if (select.value === 'first' || select.value === 'first-back') params.append('avoid_first', name);
+        if (roundTrip.checked && ['back', 'both', 'first-back'].includes(select.value))
           params.append('avoid_return', name);
+      }
+      for (const select of noAlight.querySelectorAll('select')) {
+        const name = select.dataset.corridor;
+        if (select.value === 'out' || select.value === 'both') params.append('no_alight', name);
+        if (roundTrip.checked && ['back', 'both'].includes(select.value)) params.append('no_alight_return', name);
       }
       const data = await getFleet(params, AbortSignal.timeout(15000));
       planResult.replaceChildren();

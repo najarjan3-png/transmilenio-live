@@ -34,11 +34,13 @@ def make_plan(origin, destination, via, closure, classify):
 
 
 @lru_cache(maxsize=5)
-def planning_graph(closure, classify):
+def planning_graph(closure, classify, no_alight=frozenset()):
     data = network()
     stop_rows = data["stops"]
     blocked = {id for id, (_, lat, lon, _) in stop_rows.items()
                if closure and classify(lat, lon) in closure}
+    no_exit = {id for id, (_, lat, lon, _) in stop_rows.items()
+               if no_alight and classify(lat, lon) in no_alight}
     graph = defaultdict(list)
     platforms = defaultdict(list)
     for route_id, patterns in data["patterns"].items():
@@ -54,7 +56,8 @@ def planning_graph(closure, classify):
                 node = nodes[index]
                 platforms[group].append(stop)
                 graph[(group,)].append((node, 12, None))
-                graph[node].append(((group,), 0, None))
+                if stop not in no_exit:
+                    graph[node].append(((group,), 0, None))
                 if index + 1 >= len(pattern):
                     continue
                 next_stop = pattern[index + 1][1]
@@ -78,9 +81,9 @@ def planning_graph(closure, classify):
     return graph
 
 
-def plan_choices(origin, destination, via, exclusions, classify, campus_from=False, campus_to=False, second_via="", first_only=()):
-    graph = planning_graph(frozenset(exclusions), classify)
-    first_graph = planning_graph(frozenset(exclusions) | frozenset(first_only), classify) if first_only else None
+def plan_choices(origin, destination, via, exclusions, classify, campus_from=False, campus_to=False, second_via="", first_only=(), no_alight=()):
+    graph = planning_graph(frozenset(exclusions), classify, frozenset(no_alight))
+    first_graph = planning_graph(frozenset(exclusions) | frozenset(first_only), classify, frozenset(no_alight)) if first_only else None
     stops = station_index()
 
     def endpoint_options(id, campus):
@@ -113,11 +116,20 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
                 continue
             variants = [base]
             for index, (a, b) in enumerate(pairs):
-                for code in dict.fromkeys(step.get("route") for step in base[index]):
-                    if code:
-                        replacement = solve(index, a, b, code)
-                        if replacement is not None:
-                            variants.append([*base[:index], replacement, *base[index + 1:]])
+                initial_codes = list(dict.fromkeys(step["route"] for step in base[index] if "route" in step))
+                pending = [frozenset({code}) for code in initial_codes]
+                examined = set()
+                while pending and len(examined) < 10:
+                    banned = pending.pop(0)
+                    if banned in examined:
+                        continue
+                    examined.add(banned)
+                    replacement = solve(index, a, b, banned)
+                    if replacement is None:
+                        continue
+                    variants.append([*base[:index], replacement, *base[index + 1:]])
+                    if len(banned) < 2:
+                        pending.extend(banned | {step["route"]} for step in replacement if "route" in step)
             for variant in variants:
                 legs = [leg.copy() for leg in variant]
                 if from_walk:
@@ -131,10 +143,11 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
                    5 + ceil((step.get("meters") or 450) / 30)
                    for leg in legs for step in leg)
 
-    return sorted(found.values(), key=rank)[:4]
+    return sorted(found.values(), key=rank)[:7]
 
 
 def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
+    banned = {avoid_route} if isinstance(avoid_route, str) else avoid_route
     start = ((origin,), 0 if initial_graph is not None else 2)
     goal = (destination,)
     queue, best, parents = [(0, start)], {start: 0}, {}
@@ -149,7 +162,7 @@ def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
             continue
         edges = (initial_graph if phase < 2 else graph).get(node, ())
         for target, weight, ride in edges:
-            if ride and ride[0] == avoid_route:
+            if ride and ride[0] in banned:
                 continue
             next_phase = phase
             if phase == 0 and ride and ride[0] != "walk":
