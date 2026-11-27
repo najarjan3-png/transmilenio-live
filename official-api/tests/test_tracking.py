@@ -8,6 +8,7 @@ from unittest.mock import patch
 from google.transit import gtfs_realtime_pb2 as rt
 
 from api.fleet import handler, mark_map_segment, route_map
+from api._tracking import geometry, planned_arrival
 from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
 
 
@@ -81,6 +82,17 @@ class TrackingTest(unittest.TestCase):
         self.assertFalse(item["on_map_segment"])
         mark_map_segment(item, k_windows, False)
         self.assertTrue(item["on_map_segment"])
+
+    def test_prado_grande_and_long_scheduled_duration(self):
+        data = catalog()
+        stops = [stop_id for _, stop_id in data["patterns"]["13050"][0][1]]
+        prado = stops.index("53505")
+        self.assertEqual(stops[prado:prado + 3], ["53505", "53506", "53210"])
+        _, cumulative, indices = geometry("13050", 0)
+        eta = planned_arrival("13050", 0, 1, len(stops) - 1, cumulative[indices[0]],
+                              cumulative, indices, 110, 100)
+        self.assertGreater(eta["seconds"], 1200)
+        self.assertEqual(eta["source"], "scheduled_running_time")
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})

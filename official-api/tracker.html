@@ -68,6 +68,9 @@
     <div class="shortcuts" aria-label="Paraderos frecuentes">
       <button data-route="K86" data-stop="73076">Javeriana · Séptima</button>
       <button data-route="K23" data-stop="74245">Javeriana · Av. 39</button>
+      <button data-route="17-3" data-stop="53505">Prado Grande 1</button>
+      <button data-route="17-3" data-stop="53506">Prado Grande 2</button>
+      <button data-route="17-3" data-stop="53210">Br. Ferrocaja</button>
       <button id="rojas">Av. Rojas</button>
       <button id="compare">Comparar desde la Javeriana</button>
     </div>
@@ -98,7 +101,7 @@
   const station = document.querySelector('#station');
   const traffic = document.querySelector('#traffic');
   const arrivals = document.querySelector('#arrivals');
-  const preferredStop = {K86: '73076', K23: '74245', M86: '73073'};
+  const preferredStop = {K86: '73076', K23: '74245', M86: '73073', '17-3': '53505', K301: '50372'};
   const refreshButton = document.querySelector('#refresh');
   const focusButton = document.querySelector('#focus');
   const comparison = document.querySelector('#compare');
@@ -139,6 +142,15 @@
     tick(node);
   }
 
+  function showArrival(node, arrival) {
+    if (arrival.source === 'scheduled_running_time') {
+      node.textContent = '~' + Math.max(1, Math.round(arrival.seconds / 60)) +
+        ' min · ' + sourceLabel(arrival.source);
+      return;
+    }
+    countdown(node, arrival.arrival_at, sourceLabel(arrival.source));
+  }
+
   function tick(node) {
     const seconds = Number(node.dataset.arrivalAt) - Date.now() / 1000;
     if (seconds <= 0) {
@@ -150,6 +162,7 @@
   }
 
   function sourceLabel(source) {
+    if (source === 'scheduled_running_time') return 'tiempo programado desde el último GPS';
     if (source === 'official_trip_update') return 'feed oficial';
     if (source === 'static_schedule_adjusted_by_official_delay') return 'horario ajustado';
     return 'avance GPS';
@@ -177,7 +190,7 @@
         continue;
       bus.observed_speed_kmh = Math.round(speed * 3.6);
       for (const stop of bus.upcoming_stations) {
-        if (stop.arrival || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
+        if ((stop.arrival && stop.arrival.source !== 'scheduled_running_time') || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
         const arrivalAt = bus.reported_at + stop.route_distance_m / speed;
         if (arrivalAt > now && arrivalAt - now <= 600)
           stop.arrival = {arrival_at: arrivalAt, source: 'recent_gps_progress'};
@@ -191,7 +204,8 @@
       boardRoute = data.route;
       station.replaceChildren();
       for (const stop of data.stations) {
-        const option = html(station, 'option', stop.parent_station_name || stop.name);
+        const names = {'53505': 'Urb. Prado Grande 1', '53506': 'Urb. Prado Grande 2'};
+        const option = html(station, 'option', names[stop.stop_id] || stop.parent_station_name || stop.name);
         option.value = stop.stop_id;
       }
       const destination = requestedStop === 'rojas'
@@ -212,7 +226,7 @@
       const list = html(arrivals, 'ul', '');
       for (const {bus, stop} of predictions.slice(0, 3)) {
         const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ' + (bus.occupancy || 'ocupación sin dato') + ' · ');
-        countdown(html(row, 'strong', ''), stop.arrival.arrival_at, sourceLabel(stop.arrival.source));
+        showArrival(html(row, 'strong', ''), stop.arrival);
       }
     } else if (data.feed_timestamp) {
       const nearest = candidates.filter(({stop}) => stop.route_distance_m > 0)
@@ -275,11 +289,13 @@
         if (currentData?.route === code) {
           for (const bus of data.vehicles) {
             const onScreen = plotted.get(bus.vehicle_id);
-            if (onScreen?.reported_at !== bus.reported_at) continue;
+            if (!onScreen || onScreen.reported_at !== bus.reported_at) continue;
             for (const stop of bus.upcoming_stations) {
               const live = onScreen.upcoming_stations.find(s => s.stop_id === stop.stop_id &&
                                                                s.stop_sequence === stop.stop_sequence);
-              stop.arrival ||= live?.arrival;
+              if (!stop.arrival || (stop.arrival.source === 'scheduled_running_time' &&
+                  live?.arrival?.source === 'recent_gps_progress'))
+                stop.arrival = live?.arrival || stop.arrival;
             }
           }
         }
@@ -301,8 +317,7 @@
         }
         const {code, label, estimated, nearest} = row.value;
         const item = html(list, 'li', code + ' · ' + label + ' · ');
-        if (estimated) countdown(html(item, 'strong', ''), estimated.arrival.arrival_at,
-                                 sourceLabel(estimated.arrival.source));
+        if (estimated) showArrival(html(item, 'strong', ''), estimated.arrival);
         else html(item, 'span', nearest ? 'sin ETA · último GPS a ' + nearest.route_distance_m + ' m'
                                           : 'sin ETA vigente');
       });
@@ -416,7 +431,7 @@
         const distanceLabel = meters + (stop.route_distance_m == null ? ' m en línea recta' : ' m por el trazado');
         const arrival = stop.arrival;
         const row = html(list, 'li', [name, distanceLabel].join(' · ') + ' · ');
-        if (arrival) countdown(html(row, 'strong', ''), arrival.arrival_at, sourceLabel(arrival.source));
+        if (arrival) showArrival(html(row, 'strong', ''), arrival);
         else html(row, 'span', 'sin estimación');
       }
       if (!upcoming.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');

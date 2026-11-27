@@ -7,6 +7,7 @@ import gzip
 from hashlib import sha256
 import json
 import math
+from statistics import median
 from pathlib import Path
 from threading import Lock
 
@@ -205,6 +206,41 @@ def occupancy(vehicle):
     }.get(vehicle.occupancy_status)
 
 
+def service_seconds(value):
+    hours, minutes, seconds = map(int, value.split(":"))
+    return hours * 3600 + minutes * 60 + seconds
+
+
+@lru_cache(maxsize=128)
+def running_times(route, pattern_index):
+    rows = [row[3] for row in catalog()["trips"].values() if row[:2] == [route, pattern_index]]
+    durations = []
+    for row in rows:
+        try:
+            times = [service_seconds(value) for value in row]
+        except ValueError:
+            continue
+        durations.append([b - a for a, b in zip(times, times[1:])])
+    return tuple(median(values) for values in zip(*durations))
+
+
+def planned_arrival(route, pattern_index, call_index, index, progress, cumulative, indices, now, reported_at):
+    times = running_times(route, pattern_index)
+    if index > len(times):
+        return None
+    remaining = list(times[max(0, call_index - 1):index])
+    if not remaining or any(seconds <= 0 for seconds in remaining):
+        return None
+    if call_index:
+        start, end = (cumulative[indices[i]] for i in (call_index - 1, call_index))
+        if end > start:
+            remaining[0] *= max(0, min(1, (end - progress) / (end - start)))
+    seconds = math.ceil(sum(remaining))
+    if seconds > 0:
+        return {"arrival_at": math.ceil(now) + seconds, "seconds": seconds,
+                "source": "scheduled_running_time", "reported_at": reported_at}
+
+
 def enrich(item, vehicle, update, now, data):
     item.update(station_reference=station(data, vehicle.stop_id), upcoming_stations=[],
                 direction=None, pattern_match=None, progress_m=None)
@@ -254,7 +290,7 @@ def enrich(item, vehicle, update, now, data):
         item["observed_speed_kmh"] = round(motion[0] * 3.6)
     if motion and (item["direction"] is None or item["direction"]["source"] != "vehicle_report"):
         item["direction"] = {"bearing_deg": motion[1], "source": "consecutive_vehicle_reports"}
-    for index in range(call_index, min(len(calls), call_index + 8)):
+    for index in range(call_index, len(calls)):
         stop = station(data, calls[index][1])
         stop["stop_sequence"] = calls[index][0]
         stop["straight_line_distance_m"] = round(distance(position, (stop["latitude"], stop["longitude"])))
@@ -268,6 +304,9 @@ def enrich(item, vehicle, update, now, data):
                 if 0 < projected_at - now <= 600:
                     stop["arrival"] = future_arrival(
                         round(projected_at), now, "recent_gps_progress", vehicle.timestamp)
+        if not stop["arrival"] and not blocked and projection:
+            stop["arrival"] = planned_arrival(route, pattern_index, call_index, index, progress,
+                                              cumulative, indices, now, vehicle.timestamp)
         item["upcoming_stations"].append(stop)
     return item
 
