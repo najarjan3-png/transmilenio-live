@@ -192,6 +192,19 @@ def future_arrival(timestamp, now, source, observed_at):
                 "source": source, "reported_at": observed_at}
 
 
+def occupancy(vehicle):
+    if not vehicle.HasField("occupancy_status"):
+        return None
+    return {
+        rt.VehiclePosition.EMPTY: "VACÍO",
+        rt.VehiclePosition.MANY_SEATS_AVAILABLE: "MEDIO",
+        rt.VehiclePosition.FEW_SEATS_AVAILABLE: "MEDIO",
+        rt.VehiclePosition.STANDING_ROOM_ONLY: "LLENO",
+        rt.VehiclePosition.CRUSHED_STANDING_ROOM_ONLY: "LLENO",
+        rt.VehiclePosition.FULL: "SIN CAPACIDAD",
+    }.get(vehicle.occupancy_status)
+
+
 def enrich(item, vehicle, update, now, data):
     item.update(station_reference=station(data, vehicle.stop_id), upcoming_stations=[],
                 direction=None, pattern_match=None, progress_m=None)
@@ -237,6 +250,8 @@ def enrich(item, vehicle, update, now, data):
             item["direction"] = {"bearing_deg": bearing, "source": "gtfs_shape_toward_station"}
         _, cumulative, indices = geometry(route, pattern_index)
     motion = observe(vehicle, route, pattern_index, call_index, projection, now)
+    if motion and not stopped:
+        item["observed_speed_kmh"] = round(motion[0] * 3.6)
     if motion and (item["direction"] is None or item["direction"]["source"] != "vehicle_report"):
         item["direction"] = {"bearing_deg": motion[1], "source": "consecutive_vehicle_reports"}
     for index in range(call_index, min(len(calls), call_index + 8)):

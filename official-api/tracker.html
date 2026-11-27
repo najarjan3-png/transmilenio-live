@@ -61,7 +61,7 @@
   <section class="panel" aria-label="Llegadas por paradero">
     <div class="toolbar">
       <label for="route">Ruta</label>
-      <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option></select>
+      <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
       <label for="station">Llegadas a</label>
       <select id="station"></select>
     </div>
@@ -73,6 +73,7 @@
     </div>
     <div id="arrivals" aria-label="Próximos buses por paradero"></div>
     <div id="compare-results" role="status"></div>
+    <p id="traffic"></p>
     <p id="status">Consultando posiciones oficiales…</p>
   </section>
   <div class="layout">
@@ -95,6 +96,7 @@
   const heading = document.querySelector('#heading');
   const routeLabel = document.querySelector('#route-label');
   const station = document.querySelector('#station');
+  const traffic = document.querySelector('#traffic');
   const arrivals = document.querySelector('#arrivals');
   const preferredStop = {K86: '73076', K23: '74245', M86: '73073'};
   const refreshButton = document.querySelector('#refresh');
@@ -173,6 +175,7 @@
       if (before.pattern_id !== after.pattern_id || before.matched_stop_sequence > after.matched_stop_sequence ||
           elapsed < 8 || elapsed > 90 || delta < 25 || gpsDistance < 20 || speed < 1.5 || speed > 25)
         continue;
+      bus.observed_speed_kmh = Math.round(speed * 3.6);
       for (const stop of bus.upcoming_stations) {
         if (stop.arrival || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
         const arrivalAt = bus.reported_at + stop.route_distance_m / speed;
@@ -208,7 +211,7 @@
     if (predictions.length) {
       const list = html(arrivals, 'ul', '');
       for (const {bus, stop} of predictions.slice(0, 3)) {
-        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ');
+        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ' + (bus.occupancy || 'ocupación sin dato') + ' · ');
         countdown(html(row, 'strong', ''), stop.arrival.arrival_at, sourceLabel(stop.arrival.source));
       }
     } else if (data.feed_timestamp) {
@@ -330,6 +333,13 @@
     plottedRoute = data.route;
     plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
     currentData = data;
+    const samples = vehicles.map(bus => bus.observed_speed_kmh)
+      .filter(speed => Number.isFinite(speed)).sort((a, b) => a - b);
+    const middle = Math.floor(samples.length / 2);
+    const median = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
+    traffic.textContent = samples.length >= 3
+      ? 'Ritmo de la ruta · ' + Math.round(median) + ' km/h (mediana de ' + samples.length + ' buses en movimiento)'
+      : data.feed_timestamp ? 'Ritmo de la ruta · faltan reportes GPS consecutivos' : '';
     renderArrivals(data, vehicles);
     const activeStop = data.stations.find(stop => stop.stop_id === station.value);
     const bus = vehicles.find(item => item.vehicle_id === selected);
@@ -386,6 +396,9 @@
     }
     if (bus) {
       html(detail, 'button', 'Todos los vehículos').onclick = () => { selected = null; render(data); };
+      html(detail, 'p', 'Ocupación · ' + (bus.occupancy || 'sin dato oficial'));
+      if (Number.isFinite(bus.observed_speed_kmh))
+        html(detail, 'p', 'Velocidad observada · ' + bus.observed_speed_kmh + ' km/h');
       html(detail, 'p', 'Reporte GPS · ' + clock.format(bus.reported_at * 1000));
       if (bus.station_reference) html(detail, 'p', 'Estación de referencia · ' +
         (bus.station_reference.parent_station_name || bus.station_reference.name));
@@ -434,7 +447,7 @@
     const request = new AbortController();
     controller = request;
     const code = route.value;
-    let refreshSeconds = 10;
+    let refreshSeconds = 8;
     refreshButton.disabled = true;
     try {
       if (staticRoute?.route !== code) {
@@ -444,7 +457,7 @@
         render({...staticRoute, vehicles: []});
         updateUrl();
       }
-      const live = await getFleet({q: code, limit: '50'}, request.signal);
+      const live = await getFleet({q: code, limit: '50', view: 'live'}, request.signal);
       refreshSeconds = live.refresh_seconds || refreshSeconds;
       if (!request.signal.aborted) {
         checkedAt = Date.now();
@@ -467,6 +480,7 @@
   function changeRoute() {
     selected = null;
     currentData = null;
+    traffic.textContent = "";
     gpsWindow.clear();
     station.replaceChildren();
     arrivals.replaceChildren();

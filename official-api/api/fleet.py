@@ -14,13 +14,13 @@ from urllib.request import urlopen
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api._tracking import catalog, enrich, fresh, geometry, station, trip_key, updates_for
+from api._tracking import catalog, enrich, fresh, geometry, occupancy, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
 ARRIVALS = BASE + "tripupdates.pb"
 MAX_BYTES = 64 * 1024 * 1024
-REFRESH_SECONDS = 10
+REFRESH_SECONDS = 8
 _feed_cache = {}
 _feed_locks = {url: Lock() for url in (SOURCE, ARRIVALS)}
 
@@ -42,7 +42,7 @@ def recent_feed(url):
     # Share upstream samples among route requests on this instance.
     with _feed_locks[url]:
         cached = _feed_cache.get(url)
-        reuse_seconds = 9 if url == SOURCE else 20
+        reuse_seconds = 7 if url == SOURCE else 20
         if cached and time.monotonic() - cached[0] < reuse_seconds:
             return cached[1]
         feed = read_feed(url)
@@ -101,7 +101,7 @@ def directional_calls(code, calls):
         return turn, len(calls) - 1
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=7)
 def route_map(code):
     data = catalog()
     shapes, stop_ids, windows = {}, set(), {}
@@ -172,6 +172,7 @@ def query(code, limit=20):
         item = {"vehicle_id": key, "route_id": vehicle.trip.route_id,
                 "latitude": vehicle.position.latitude, "longitude": vehicle.position.longitude,
                 "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now - vehicle.timestamp)),
+                "occupancy": occupancy(vehicle) if fresh(vehicle.timestamp, now) else None,
                 "fresh": fresh(vehicle.timestamp, now), "stop_id": vehicle.stop_id or None,
                 "station_status": rt.VehiclePosition.VehicleStopStatus.Name(vehicle.current_status)}
         enrich(item, vehicle, by_trip.get(trip_key(vehicle)), now, data)
@@ -244,4 +245,7 @@ class handler(BaseHTTPRequestHandler):
             result = query(code, limit)
         except Exception:
             return self.reply(502, {"ok": False, "error": "official_feed_unavailable"})
+        if params.get("view") == ["live"]:
+            result.pop("stations")
+            result.pop("shapes")
         return self.reply(200, result)
