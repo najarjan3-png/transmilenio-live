@@ -44,3 +44,8 @@ Pruebas desde `official-api`:
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests
 ```
+
+El planificador de estaciones y distancias usa el catálogo oficial GTFS estático.
+Los cierres son simulaciones que excluyen paradas próximas al corredor elegido.
+Los ejes del mapa provienen de los [Trazados Troncales de TransMilenio](https://datosabiertos.bogota.gov.co/dataset/trazados-troncales-de-transmilenio),
+publicados por TransMilenio S.A. bajo CC BY 4.0.

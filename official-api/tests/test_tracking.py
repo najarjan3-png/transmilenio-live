@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api.fleet import corridors, handler, mark_map_segment, nearest_corridor, route_map
+from api.fleet import corridors, handler, mark_map_segment, nearest_corridor, route_map, classify_stop
+from api._network import make_plan
 from api._tracking import geometry, planned_arrival
 from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
 
@@ -97,10 +98,18 @@ class TrackingTest(unittest.TestCase):
     def test_integrated_corridors_match_the_official_lines(self):
         data, grid = corridors()
         names = {key.rsplit(":", 1)[0] for key in data["shapes"]}
-        self.assertEqual(names, {"Autonorte", "NQS Central", "Séptima", "Calle 26"})
+        self.assertEqual(names, {"Autonorte", "NQS Central", "Séptima", "Calle 26", "Calle 80", "Caracas"})
         for key, points in data["shapes"].items():
             self.assertIsNotNone(nearest_corridor(*points[len(points) // 2], grid), key)
         self.assertIsNone(nearest_corridor(4.5, -74.3, grid))
+
+    def test_waypoint_planning_and_simulated_closures(self):
+        legs = make_plan("6000", "9116", "2200", "", classify_stop)
+        self.assertEqual([[ride["route"] for ride in leg] for leg in legs], [["B16"], ["L18"]])
+        self.assertIsNone(make_plan("6000", "9116", "2200", "Calle 26", classify_stop))
+        data, _ = corridors()
+        self.assertIn("17-3", data["routes"].values())
+        self.assertIn("K301", data["routes"].values())
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})

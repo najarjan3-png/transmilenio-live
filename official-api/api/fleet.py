@@ -15,7 +15,8 @@ from urllib.request import urlopen
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api._tracking import catalog, enrich, fresh, geometry, station, trip_key, updates_for
+from api._network import make_plan, network, station_index
+from api._tracking import catalog, distance, enrich, fresh, geometry, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
@@ -226,6 +227,35 @@ def nearest_corridor(lat, lon, grid):
     return nearest
 
 
+CLOSURES = {"Séptima", "Calle 26", "Caracas", "Calle 80", "Autonorte", "NQS Central"}
+
+
+def classify_stop(lat, lon):
+    return nearest_corridor(lat, lon, corridors()[1])
+
+
+def bus_stations(vehicle_id):
+    data = network()
+    feed = recent_feed(SOURCE)
+    now = time.time()
+    vehicle = next((v for key, v in reports(feed, data["routes"], now)
+                    if key == vehicle_id and fresh(v.timestamp, now)), None)
+    if vehicle is None:
+        return None
+    position = vehicle.position.latitude, vehicle.position.longitude
+    patterns = data["patterns"].get(vehicle.trip.route_id, [])
+    reference = [vehicle.current_stop_sequence, vehicle.stop_id]
+    matched = [pattern for pattern in patterns if reference in pattern]
+    stop_ids = {stop for pattern in (matched or patterns) for _, stop in pattern}
+    groups = {}
+    for stop in stop_ids:
+        name, lat, lon, group = data["stops"][stop]
+        meters = round(distance(position, (lat, lon)))
+        if group not in groups or meters < groups[group]["meters"]:
+            groups[group] = {"name": name, "meters": meters}
+    return {"reported_at": vehicle.timestamp, "stations": sorted(groups.values(), key=lambda stop: stop["meters"])}
+
+
 def integrated_map(view):
     data, grid = corridors()
     result = {"route": "CORREDORES", "display_label": "Autonorte · NQS Central · Séptima · Calle 26",
@@ -287,6 +317,25 @@ class handler(BaseHTTPRequestHandler):
             page = Path(__file__).resolve().parents[1] / "tracker.html"
             return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
         code = params.get("q", [""])[0].strip().upper()
+        view = params.get("view", [""])[0]
+        if view == "network":
+            return self.reply(200, {"stations": sorted(station_index().values(), key=lambda stop: stop["name"])})
+        if view == "plan":
+            origin = params.get("origin", [""])[0]
+            destination = params.get("destination", [""])[0]
+            via = params.get("via", [""])[0]
+            closure = params.get("closure", [""])[0]
+            stations = station_index()
+            if (origin not in stations or destination not in stations or (via and via not in stations)
+                    or (closure and closure not in CLOSURES)):
+                return self.reply(400, {"error": "invalid_itinerary"})
+            return self.reply(200, {"legs": make_plan(origin, destination, via, closure, classify_stop)})
+        if view == "bus":
+            try:
+                result = bus_stations(params.get("id", [""])[0])
+            except (OSError, ValueError):
+                return self.reply(502, {"error": "official_feed_unavailable"})
+            return self.reply(200 if result else 404, result or {"error": "bus_unavailable"})
         if code == "CORREDORES":
             try:
                 return self.reply(200, integrated_map(params.get("view", [""])[0]))
