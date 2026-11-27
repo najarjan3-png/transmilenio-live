@@ -66,7 +66,7 @@
   <section class="panel" aria-label="Llegadas por paradero">
     <div class="toolbar">
       <label for="route">Ruta</label>
-      <select id="route"><option value="CORREDORES">Mapa integrado</option><option selected>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
+      <select id="route"><option value="CORREDORES">Mapa integrado</option><option selected>B16</option><option>K16</option><option>K23</option><option>B23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
       <label for="station">Llegadas a</label>
       <select id="station"></select>
     </div>
@@ -74,6 +74,7 @@
       <label for="corridor">Corredor</label>
       <select id="corridor"><option value="">Todos</option><option>Autonorte</option><option>NQS Central</option><option>Séptima</option><option>Calle 26</option><option>Calle 80</option><option>Caracas</option></select>
       <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
+      <span id="corridor-legend"></span>
     </div>
     <div class="shortcuts" aria-label="Paraderos frecuentes">
       <button data-route="K86" data-stop="73076">Javeriana · Séptima</button>
@@ -81,6 +82,7 @@
       <button data-route="17-3" data-stop="53505">Prado Grande 1</button>
       <button data-route="17-3" data-stop="53506">Prado Grande 2</button>
       <button data-route="17-3" data-stop="53210">Br. Ferrocaja</button>
+      <button data-route="B23" data-stop="62309">B23 · Av. Rojas</button>
       <button id="rojas">Av. Rojas</button>
       <button id="compare">Comparar desde la Javeriana</button>
     </div>
@@ -127,12 +129,20 @@
   const corridorTools = document.querySelector('#corridor-tools');
   const corridor = document.querySelector('#corridor');
   const lineFilter = document.querySelector('#line-filter');
-  const colors = {'Autonorte': '#79cdff', 'NQS Central': '#deafff', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#84e7a2', 'Caracas': '#e5a878'};
-  for (const filter of [corridor, lineFilter]) filter.addEventListener('change', () => {
+  const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#e5a878'};
+  const legend = document.querySelector('#corridor-legend');
+  for (const [label, color] of Object.entries(colors)) {
+    const item = document.createElement('span');
+    item.style.color = color;
+    item.textContent = '● ' + label + '  ';
+    legend.append(item);
+  }
+  corridor.addEventListener('change', () => {
     if (currentData?.route === 'CORREDORES') render(currentData);
   });
+  lineFilter.addEventListener('change', () => { boardRoute = null; refresh(); });
   const arrivals = document.querySelector('#arrivals');
-  const preferredStop = {K86: '73076', K23: '74245', M86: '73073', '17-3': '53505', K301: '58400'};
+  const preferredStop = {K86: '73076', K23: '74245', B23: '62309', M86: '73073', '17-3': '53505', K301: '58400'};
   const refreshButton = document.querySelector('#refresh');
   const focusButton = document.querySelector('#focus');
   const comparison = document.querySelector('#compare');
@@ -378,8 +388,9 @@
     routeLabel.textContent = data.display_label || "";
     const integrated = data.route === 'CORREDORES';
     corridorTools.hidden = !integrated;
-    station.hidden = arrivals.hidden = integrated;
-    document.querySelector('label[for="station"]').hidden = integrated;
+    const showStops = !integrated || Boolean(data.line);
+    station.hidden = arrivals.hidden = !showStops;
+    document.querySelector('label[for="station"]').hidden = !showStops;
     focusButton.hidden = integrated;
     let vehicles = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false);
     if (integrated) {
@@ -404,7 +415,7 @@
     traffic.textContent = integrated ? '' : samples.length >= 3
       ? 'Ritmo de la ruta · ' + Math.round(median) + ' km/h (mediana de ' + samples.length + ' buses en movimiento)'
       : data.feed_timestamp ? 'Ritmo de la ruta · faltan reportes GPS consecutivos' : '';
-    if (!integrated) renderArrivals(data, vehicles);
+    if (showStops) renderArrivals(data, vehicles);
     const activeStop = data.stations.find(stop => stop.stop_id === station.value);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
@@ -625,12 +636,23 @@
         render({...staticRoute, vehicles: []});
         updateUrl();
       }
-      const live = await getFleet({q: code, limit: '50', view: 'live'}, request.signal);
+      const line = code === 'CORREDORES' ? lineFilter.value : '';
+      const liveRequest = getFleet({q: code, limit: '50', view: 'live'}, request.signal);
+      const lineRequest = line ? getFleet({q: line, view: 'line'}, request.signal).catch(() => null) : null;
+      const [live, details] = await Promise.all([liveRequest, lineRequest]);
+      if (details) {
+        const byVehicle = new Map(details.vehicles.map(bus => [bus.vehicle_id, bus]));
+        for (const bus of live.vehicles) {
+          const match = byVehicle.get(bus.vehicle_id);
+          if (match?.reported_at === bus.reported_at) bus.upcoming_stations = match.upcoming_stations;
+        }
+        live.line = line;
+      }
       refreshSeconds = live.refresh_seconds || refreshSeconds;
       if (!request.signal.aborted) {
         checkedAt = Date.now();
         track(live);
-        render({...live, ...staticRoute});
+        render({...live, ...staticRoute, stations: details?.stations || staticRoute.stations});
       }
     } catch {
       if (!request.signal.aborted) {

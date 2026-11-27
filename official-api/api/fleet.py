@@ -103,7 +103,7 @@ def directional_calls(code, calls):
         return turn, len(calls) - 1
 
 
-@lru_cache(maxsize=7)
+@lru_cache(maxsize=8)
 def route_map(code):
     data = catalog()
     shapes, stop_ids, windows = {}, set(), {}
@@ -256,6 +256,45 @@ def bus_stations(vehicle_id):
     return {"reported_at": vehicle.timestamp, "stations": sorted(groups.values(), key=lambda stop: stop["meters"])}
 
 
+def line_details(code):
+    data = network()
+    feed = recent_feed(SOURCE)
+    now = time.time()
+    routes = {id for id, (name, _) in data["routes"].items() if name == code}
+    stops = {}
+    vehicles = []
+    for id in routes:
+        for pattern in data["patterns"].get(id, []):
+            for _, stop_id in pattern:
+                name, lat, lon, _ = data["stops"][stop_id]
+                stops[stop_id] = {"stop_id": stop_id, "name": name, "latitude": lat, "longitude": lon}
+    for key, v in reports(feed, routes, now):
+        if not fresh(v.timestamp, now) or not v.stop_id or not v.HasField("current_stop_sequence"):
+            continue
+        route = v.trip.route_id
+        reference = [v.current_stop_sequence, v.stop_id]
+        matches = {}
+        for index, pattern in enumerate(data["patterns"].get(route, [])):
+            if reference in pattern:
+                start = pattern.index(reference)
+                matches.setdefault(tuple(map(tuple, pattern[start:])), (index, start))
+        upcoming = []
+        if len(matches) == 1:
+            suffix, (index, start) = next(iter(matches.items()))
+            times = data["times"][route][index]
+            position = v.position.latitude, v.position.longitude
+            for offset, (sequence, id) in enumerate(suffix):
+                stop = stops[id].copy()
+                seconds = times[start + offset] - times[start] if times else 0
+                arrival = {"arrival_at": math.ceil(now) + seconds, "seconds": seconds,
+                           "source": "scheduled_running_time"} if seconds > 0 else None
+                stop.update(stop_sequence=sequence, route_distance_m=None, arrival=arrival,
+                            straight_line_distance_m=round(distance(position, (stop["latitude"], stop["longitude"]))))
+                upcoming.append(stop)
+        vehicles.append({"vehicle_id": key, "reported_at": v.timestamp, "upcoming_stations": upcoming})
+    return {"stations": sorted(stops.values(), key=lambda stop: stop["name"]), "vehicles": vehicles}
+
+
 def integrated_map(view):
     data, grid = corridors()
     result = {"route": "CORREDORES", "display_label": "Autonorte · NQS Central · Séptima · Calle 26",
@@ -336,6 +375,11 @@ class handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 return self.reply(502, {"error": "official_feed_unavailable"})
             return self.reply(200 if result else 404, result or {"error": "bus_unavailable"})
+        if view == "line":
+            try:
+                return self.reply(200, line_details(code))
+            except (OSError, ValueError):
+                return self.reply(502, {"error": "official_feed_unavailable"})
         if code == "CORREDORES":
             try:
                 return self.reply(200, integrated_map(params.get("view", [""])[0]))
