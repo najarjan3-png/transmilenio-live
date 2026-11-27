@@ -20,7 +20,8 @@ def station_index():
 
 
 def make_plan(origin, destination, via, closure, classify):
-    graph = planning_graph(closure, classify)
+    excluded = frozenset([closure]) if isinstance(closure, str) and closure else frozenset(closure)
+    graph = planning_graph(excluded, classify)
     waypoints = [origin, via, destination] if via else [origin, destination]
     legs = []
     for start, end in zip(waypoints, waypoints[1:]):
@@ -36,7 +37,7 @@ def planning_graph(closure, classify):
     data = network()
     stop_rows = data["stops"]
     blocked = {id for id, (_, lat, lon, _) in stop_rows.items()
-               if closure and classify(lat, lon) == closure}
+               if closure and classify(lat, lon) in closure}
     graph = defaultdict(list)
     for route_id, patterns in data["patterns"].items():
         code, name = data["routes"][route_id]

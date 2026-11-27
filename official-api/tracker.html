@@ -52,9 +52,11 @@
   #arrivals strong { color: var(--stop); }
   #compare-results:empty { display: none; }
   #planner { margin-top: .85rem; }
+  #plan-form fieldset { border: 1px solid var(--border); border-radius: .55rem; }
+  #plan-form fieldset label { display: inline-block; margin-right: .6rem; font-size: .85rem; }
   #planner summary { cursor: pointer; font-weight: 650; }
   #plan-form { margin-top: .75rem; }
-  #plan-form input { width: min(14rem, 65vw); }
+  #plan-form input:not([type="checkbox"]) { width: min(14rem, 65vw); }
   footer { margin-top: .7rem; font-size: .88rem; }
   @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } #detail { max-height: 310px; } }
 </style>
@@ -99,7 +101,11 @@
       <label>Hasta <input id="destination" list="network-stations" required></label>
       <datalist id="network-stations"></datalist>
       <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
-      <label>Momento <select id="stage"><option value="before">Antes de abordar</option><option value="station">En la estación</option><option value="bus">En el bus</option></select></label>
+      <fieldset id="avoid-out"><legend>Evitar en la ida</legend></fieldset>
+      <label><input type="checkbox" id="round-trip"> Calcular regreso</label>
+      <fieldset id="avoid-back" hidden><legend>Evitar en el regreso</legend></fieldset>
+      <label>Momento <select id="stage"><option value="home">CASA</option><option value="campus">JAVERIANA</option><option value="feeder-out">ALIMENTADOR IDA</option><option value="feeder-back">ALIMENTADOR REGRESO</option><option value="before" selected>Antes de abordar</option><option value="station">En la estación</option><option value="bus">En el bus</option></select></label>
+      <label id="feeder-label" hidden>Alimentador <select id="feeder"><option value="">Elige ruta</option><option>17-3</option><option>K301</option></select></label>
       <button type="submit">Buscar ruta</button>
       <button type="button" id="example-trip">Portal → Alcalá → Javeriana</button>
     </form>
@@ -562,6 +568,47 @@
     }).catch(error => { stationRequest = null; throw error; });
     return stationRequest;
   }
+  const stage = document.querySelector('#stage');
+  const feeder = document.querySelector('#feeder');
+  const feederLabel = document.querySelector('#feeder-label');
+  const roundTrip = document.querySelector('#round-trip');
+  for (const [id, param] of [['avoid-out','avoid'], ['avoid-back','avoid_return']]) {
+    const fieldset = document.querySelector('#' + id);
+    for (const name of Object.keys(colors)) {
+      const label = html(fieldset, 'label', '');
+      const option = document.createElement('input');
+      option.type = 'checkbox';
+      option.name = param;
+      option.value = name;
+      label.append(option, ' ' + name);
+    }
+  }
+  roundTrip.addEventListener('change', () => {
+    document.querySelector('#avoid-back').hidden = !roundTrip.checked;
+  });
+  function setOrigin(id) {
+    const name = [...stationChoice].find(([, value]) => value === id)?.[0];
+    if (name) document.querySelector('#origin').value = name;
+  }
+  async function stageChanged() {
+    const onFeeder = stage.value.startsWith('feeder-');
+    feederLabel.hidden = !onFeeder;
+    feeder.required = onFeeder;
+    try {
+      await loadNetwork();
+      if (stage.value === 'home') setOrigin(feeder.value === 'K301' ? '58400' : '53505');
+      if (stage.value === 'campus') setOrigin('9116');
+      if (onFeeder && feeder.value) {
+        document.querySelector('#origin').value = '';
+        document.querySelector('#origin').focus();
+        planResult.textContent = 'En «Desde», elige la próxima parada operativa donde podrás bajarte del ' + feeder.value + '.';
+      }
+    } catch {
+      planResult.textContent = 'No se pudo cargar el listado de estaciones.';
+    }
+  }
+  stage.addEventListener('change', stageChanged);
+  feeder.addEventListener('change', stageChanged);
   planner.addEventListener('toggle', () => {
     if (planner.open) loadNetwork().catch(() => { planResult.textContent = 'No se pudo cargar el listado de estaciones.'; });
   });
@@ -590,28 +637,41 @@
         return;
       }
       const closure = document.querySelector('#closure').value;
-      const data = await getFleet({view:'plan', origin, destination, via:via || '', closure}, AbortSignal.timeout(15000));
+      const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', closure});
+      if (roundTrip.checked) params.set('return', '1');
+      for (const input of planForm.querySelectorAll('fieldset:not([hidden]) input:checked'))
+        params.append(input.name, input.value);
+      const data = await getFleet(params, AbortSignal.timeout(15000));
       planResult.replaceChildren();
       if (closure) {
         const stage = document.querySelector('#stage').value;
         const guidance = {
+          home: 'Confirma el primer paradero operativo antes de salir de casa.',
+          campus: 'Confirma si puedes abordar cerca de la Javeriana y elige una estación operativa como origen.',
+          'feeder-out': 'Vas en ' + feeder.value + ' hacia Av. Rojas. Confirma con el conductor dónde puedes bajar y recalcula desde allí.',
+          'feeder-back': 'Vas en ' + feeder.value + ' de regreso hacia Hayuelos. Confirma con el conductor dónde puedes bajar y recalcula desde allí.',
           before: 'Elige un paradero de abordaje fuera del corredor simulado.',
           station: 'Confirma con el personal dónde están operando los buses. Usa como origen una estación operativa a la que puedas llegar.',
           bus: 'Sigue las indicaciones del conductor. Usa como origen la estación donde puedas bajarte.'
         };
         html(planResult, 'p', 'Simulación de cierre en ' + closure + ' · ' + guidance[stage]);
       }
-      if (!data.legs) {
-        html(planResult, 'p', 'No se encontró conexión con esos puntos y ese cierre en el catálogo.');
-        return;
+      function showLegs(legs, label) {
+        if (label) html(planResult, 'h2', label);
+        if (!legs) {
+          html(planResult, 'p', 'No se encontró conexión con esos puntos y corredores excluidos.');
+          return;
+        }
+        for (const [index, leg] of legs.entries()) {
+          if (legs.length > 1) html(planResult, 'h2', index ? 'Después de tu parada intermedia' : 'Hasta tu parada intermedia');
+          const list = html(planResult, 'ol', '');
+          for (const ride of leg) html(list, 'li', 'Toma ' + ride.route + ' (' + ride.direction + ') en ' +
+            ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
+          if (!leg.length) html(planResult, 'p', 'Ya estás en la estación de este tramo.');
+        }
       }
-      for (const [index, leg] of data.legs.entries()) {
-        if (via) html(planResult, 'h2', index ? 'Después de tu parada intermedia' : 'Hasta tu parada intermedia');
-        const list = html(planResult, 'ol', '');
-        for (const ride of leg) html(list, 'li', 'Toma ' + ride.route + ' (' + ride.direction + ') en ' +
-          ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
-        if (!leg.length) html(planResult, 'p', 'Ya estás en la estación de este tramo.');
-      }
+      showLegs(data.legs, roundTrip.checked ? 'Ida' : '');
+      if (roundTrip.checked) showLegs(data.return_legs, 'Regreso');
       html(planResult, 'p', 'Recorrido del GTFS. La opción disponible puede variar según el horario y la operación.');
     } catch {
       planResult.textContent = 'No se pudo consultar el trayecto.';

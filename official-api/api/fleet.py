@@ -364,11 +364,17 @@ class handler(BaseHTTPRequestHandler):
             destination = params.get("destination", [""])[0]
             via = params.get("via", [""])[0]
             closure = params.get("closure", [""])[0]
+            outward = set(params.get("avoid", []))
+            returning = set(params.get("avoid_return", []))
             stations = station_index()
             if (origin not in stations or destination not in stations or (via and via not in stations)
-                    or (closure and closure not in CLOSURES)):
+                    or not (outward | returning | ({closure} if closure else set())) <= CLOSURES):
                 return self.reply(400, {"error": "invalid_itinerary"})
-            return self.reply(200, {"legs": make_plan(origin, destination, via, closure, classify_stop)})
+            closed = {closure} if closure else set()
+            result = {"legs": make_plan(origin, destination, via, frozenset(outward | closed), classify_stop)}
+            if params.get("return") == ["1"]:
+                result["return_legs"] = make_plan(destination, origin, "", frozenset(returning | closed), classify_stop)
+            return self.reply(200, result)
         if view == "bus":
             try:
                 result = bus_stations(params.get("id", [""])[0])
