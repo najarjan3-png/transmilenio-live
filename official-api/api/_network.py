@@ -78,7 +78,56 @@ def planning_graph(closure, classify):
     return graph
 
 
-def plan_leg(origin, destination, graph):
+def plan_choices(origin, destination, via, exclusions, classify, campus_from=False, campus_to=False, second_via=""):
+    graph = planning_graph(frozenset(exclusions), classify)
+    stops = station_index()
+
+    def endpoint_options(id, campus):
+        options = [(id, None)]
+        if campus:
+            # Av. 39 represents the campus in the planner. The Septima stops
+            # are separate boarding options and require an outdoor walk.
+            for alternate in ("73073", "73076", "71379", "71414"):
+                if graph.get((alternate,)):
+                    options.append((alternate, stops[alternate]["name"]))
+        return options
+
+    def key(legs):
+        return tuple(tuple((ride.get("route"), ride["from"], ride["to"]) for ride in leg)
+                     for leg in legs)
+
+    found = {}
+    for start, from_walk in endpoint_options(origin, campus_from):
+        for end, to_walk in endpoint_options(destination, campus_to):
+            points = [start, *filter(None, (via, second_via)), end]
+            pairs = list(zip(points, points[1:]))
+            base = [plan_leg(a, b, graph) for a, b in pairs]
+            if any(leg is None for leg in base):
+                continue
+            variants = [base]
+            for index, (a, b) in enumerate(pairs):
+                for code in dict.fromkeys(step.get("route") for step in base[index]):
+                    if code:
+                        replacement = plan_leg(a, b, graph, code)
+                        if replacement is not None:
+                            variants.append([*base[:index], replacement, *base[index + 1:]])
+            for variant in variants:
+                legs = [leg.copy() for leg in variant]
+                if from_walk:
+                    legs[0].insert(0, {"kind": "walk", "from": "Javeriana", "to": from_walk, "meters": None})
+                if to_walk:
+                    legs[-1].append({"kind": "walk", "from": to_walk, "to": "Javeriana", "meters": None})
+                found.setdefault(key(legs), legs)
+
+    def rank(legs):
+        return sum(12 + step["stops"] if step.get("route") else
+                   5 + ceil((step.get("meters") or 450) / 30)
+                   for leg in legs for step in leg)
+
+    return sorted(found.values(), key=rank)[:4]
+
+
+def plan_leg(origin, destination, graph, avoid_route=""):
     start, goal = (origin,), (destination,)
     queue, best, parents = [(0, start)], {start: 0}, {}
     while queue:
@@ -87,7 +136,9 @@ def plan_leg(origin, destination, graph):
             break
         if best[node] != cost:
             continue
-        for target, weight, ride in graph[node]:
+        for target, weight, ride in graph.get(node, ()):
+            if ride and ride[0] == avoid_route:
+                continue
             total = cost + weight
             if total >= best.get(target, float("inf")):
                 continue

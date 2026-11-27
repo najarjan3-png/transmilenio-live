@@ -15,7 +15,7 @@ from urllib.request import urlopen
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api._network import make_plan, network, station_index
+from api._network import plan_choices, network, station_index
 from api._tracking import catalog, distance, enrich, fresh, geometry, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
@@ -366,17 +366,24 @@ class handler(BaseHTTPRequestHandler):
             origin = params.get("origin", [""])[0]
             destination = params.get("destination", [""])[0]
             via = params.get("via", [""])[0]
+            second_via = params.get("via2", [""])[0]
             closure = params.get("closure", [""])[0]
             outward = set(params.get("avoid", []))
             returning = set(params.get("avoid_return", []))
             stations = station_index()
             if (origin not in stations or destination not in stations or (via and via not in stations)
+                    or (second_via and second_via not in stations)
                     or not (outward | returning | ({closure} if closure else set())) <= operational_corridors()):
                 return self.reply(400, {"error": "invalid_itinerary"})
             closed = {closure} if closure else set()
-            result = {"legs": make_plan(origin, destination, via, frozenset(outward | closed), classify_stop)}
+            campus_from = origin == "9116" and params.get("campus_from") == ["1"]
+            campus_to = destination == "9116" and params.get("campus_to") == ["1"]
+            options = plan_choices(origin, destination, via, outward | closed, classify_stop, campus_from, campus_to, second_via)
+            result = {"legs": options[0] if options else None, "alternatives": options[1:]}
             if params.get("return") == ["1"]:
-                result["return_legs"] = make_plan(destination, origin, "", frozenset(returning | closed), classify_stop)
+                options = plan_choices(destination, origin, "", returning | closed, classify_stop, campus_to, campus_from)
+                result["return_legs"] = options[0] if options else None
+                result["return_alternatives"] = options[1:]
             return self.reply(200, result)
         if view == "bus":
             try:

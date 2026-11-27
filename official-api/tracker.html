@@ -78,7 +78,7 @@
       <label for="corridor">Corredor</label>
       <select id="corridor"><option value="">Todos</option></select>
       <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
-      <span id="corridor-legend"></span>
+      <span id="corridor-legend"></span><p id="corridor-note" hidden></p>
     </div>
     <div class="shortcuts" aria-label="Paraderos frecuentes">
       <button data-route="K86" data-stop="73076">Javeriana · Séptima</button>
@@ -100,6 +100,7 @@
     <form id="plan-form" class="toolbar">
       <label>Desde <input id="origin" list="network-stations" required></label>
       <label>Vía (opcional) <input id="via" list="network-stations"></label>
+      <label>Segunda vía (opcional) <input id="via2" list="network-stations"></label>
       <label>Hasta <input id="destination" list="network-stations" required></label>
       <datalist id="network-stations"></datalist>
       <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
@@ -148,7 +149,7 @@
   const lineFilter = document.querySelector('#line-filter');
   const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#4677bd', 'Américas': '#ff6262', 'Tunal': '#ffa15e', 'Usme': '#ffa15e',
     'Suba': '#f6e254', 'Autosur': '#79cdff', 'Soacha': '#79cdff', 'Eje Ambiental': '#b5b1a0',
-    'Carrera 10': '#82d5cf', 'Ciudad de Cali': '#69c9a2', 'Calle 6': '#d5a4c6', 'Av. 68': '#88a7ba'};
+    'Carrera 10': '#82d5cf', 'Ciudad de Cali': '#ff6262', 'Av. 68': '#88a7ba'};
   const legend = document.querySelector('#corridor-legend');
   for (const [label, color] of Object.entries(colors)) {
     const filterOption = document.createElement('option');
@@ -160,6 +161,11 @@
     legend.append(item);
   }
   corridor.addEventListener('change', () => {
+    const note = document.querySelector('#corridor-note');
+    note.hidden = !['Ciudad de Cali', 'NQS Central'].includes(corridor.value);
+    note.textContent = corridor.value === 'Ciudad de Cali'
+      ? 'Ciudad de Cali · tramo 1: Av. Circunvalar Sur → Av. Las Américas.'
+      : 'NQS Central incluye el ramal de Calle 6 y Guatoque–Veraguas.';
     if (currentData?.route === 'CORREDORES') render(currentData);
   });
   lineFilter.addEventListener('change', () => { boardRoute = null; refresh(); });
@@ -669,13 +675,17 @@
       const destination = stationChoice.get(document.querySelector('#destination').value.trim());
       const viaText = document.querySelector('#via').value.trim();
       const via = stationChoice.get(viaText);
-      if (!origin || !destination || (viaText && !via)) {
+      const secondViaText = document.querySelector('#via2').value.trim();
+      const secondVia = stationChoice.get(secondViaText);
+      if (!origin || !destination || (viaText && !via) || (secondViaText && !secondVia)) {
         planResult.textContent = 'Elige las estaciones de la lista de sugerencias.';
         return;
       }
       const closure = document.querySelector('#closure').value;
-      const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', closure});
+      const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', via2:secondVia || '', closure});
       if (roundTrip.checked) params.set('return', '1');
+      if (document.querySelector('#origin').value.trim() === 'Javeriana') params.set('campus_from', '1');
+      if (document.querySelector('#destination').value.trim() === 'Javeriana') params.set('campus_to', '1');
       for (const input of planForm.querySelectorAll('fieldset:not([hidden]) input:checked'))
         params.append(input.name, input.value);
       const data = await getFleet(params, AbortSignal.timeout(15000));
@@ -700,13 +710,13 @@
           return;
         }
         for (const [index, leg] of legs.entries()) {
-          if (legs.length > 1) html(planResult, 'h2', index ? 'Después de tu parada intermedia' : 'Hasta tu parada intermedia');
+          if (legs.length > 1) html(planResult, 'h2', 'Tramo ' + (index + 1));
           const list = html(planResult, 'ol', '');
           let boarded = false;
           for (const ride of leg) {
             if (ride.kind === 'walk') {
               html(list, 'li', 'Conexión a pie: ' + ride.from + ' → ' + ride.to +
-                ' · ' + ride.meters + ' m en línea recta. Verifica el acceso peatonal.');
+                (ride.meters == null ? '.' : ' · ' + ride.meters + ' m en línea recta.') + ' Verifica el acceso peatonal.');
             } else {
               html(list, 'li', (boarded ? 'Transborda al ' : 'Toma ') + ride.route +
                 ' (' + ride.direction + ') en ' + ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
@@ -717,8 +727,14 @@
         }
       }
       showLegs(data.legs, roundTrip.checked ? 'Ida' : '');
-      if (roundTrip.checked) showLegs(data.return_legs, 'Regreso');
-      html(planResult, 'p', 'Recorrido del GTFS. La opción disponible puede variar según el horario y la operación.');
+      for (const [index, legs] of (data.alternatives || []).entries())
+        showLegs(legs, 'Alternativa de ida ' + (index + 1));
+      if (roundTrip.checked) {
+        showLegs(data.return_legs, 'Regreso');
+        for (const [index, legs] of (data.return_alternatives || []).entries())
+          showLegs(legs, 'Alternativa de regreso ' + (index + 1));
+      }
+      html(planResult, 'p', 'Recorrido del GTFS. El filtro evita paradas del corredor seleccionado. Verifica el horario y la operación antes de abordar.');
     } catch {
       planResult.textContent = 'No se pudo consultar el trayecto.';
     }
@@ -778,6 +794,7 @@
     currentData = null;
     traffic.textContent = "";
     corridor.value = '';
+    document.querySelector('#corridor-note').hidden = true;
     lineFilter.replaceChildren();
     gpsWindow.clear();
     station.replaceChildren();

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from google.transit import gtfs_realtime_pb2 as rt
 
 from api.fleet import corridors, handler, mark_map_segment, nearest_corridor, route_map, classify_stop
-from api._network import make_plan
+from api._network import make_plan, plan_choices
 from api._tracking import geometry, planned_arrival
 from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
 
@@ -118,6 +118,15 @@ class TrackingTest(unittest.TestCase):
         self.assertEqual([step.get("route") for step in steps], ["K301", None, "B23"])
         self.assertEqual(steps[1]["kind"], "walk")
         self.assertLess(steps[1]["meters"], 150)
+
+    def test_campus_alternatives_preserve_waypoint_under_caracas_exclusion(self):
+        options = plan_choices("6000", "9116", "2202", {"Caracas"}, classify_stop, campus_to=True)
+        self.assertGreater(len(options), 1)
+        for outward, campus in options:
+            self.assertEqual(outward[-1]["to"], "Calle 127")
+            self.assertEqual(campus[0]["from"], "Calle 127")
+            self.assertEqual(campus[-1]["to"], "Javeriana")
+            self.assertEqual(campus[-1]["kind"], "walk")
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})
