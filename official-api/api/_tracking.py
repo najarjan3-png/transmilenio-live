@@ -208,6 +208,7 @@ def enrich(item, vehicle, update, now, data):
     _, calls = data["patterns"][route][pattern_index]
     item["pattern_match"] = match_source
     item["pattern_id"] = f"{route}:{pattern_index}"
+    item["matched_stop_sequence"] = calls[call_index][0]
     item["destination"] = station(data, calls[-1][1])
     position = item["latitude"], item["longitude"]
     stopped = vehicle.HasField("current_status") and vehicle.current_status == rt.VehiclePosition.STOPPED_AT

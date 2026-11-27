@@ -55,25 +55,31 @@ class TrackingTest(unittest.TestCase):
         stop.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
         self.assertEqual(arrival(vehicle, update, [16, "61850"], 15, 110, catalog()), (None, True))
 
-    def test_dual_route_maps_end_at_the_requested_destinations(self):
-        k86, windows = route_map("K86")
-        self.assertEqual({s["stop_id"] for s in k86["stations"]},
-                         {"73235", "52733", "60140", "53037", "53014"})
-        self.assertTrue(all(len(points) < 120 for points in k86["shapes"].values()))
-        first, last, sequence = windows["13027:0"]
-        item = {"pattern_id": "13027:0", "progress_m": round(last + 10)}
-        mark_map_segment(item, windows)
-        self.assertFalse(item["on_map_segment"])
-        item["progress_m"] = round((first + last) / 2)
-        mark_map_segment(item, windows)
-        self.assertTrue(item["on_map_segment"])
-        self.assertEqual(item["map_final_stop_sequence"], sequence)
+    def test_dual_route_maps_include_the_corridor_and_split_combined_reports(self):
+        k86, k_windows = route_map("K86")
+        m86, m_windows = route_map("M86")
+        self.assertTrue({"74292", "72331", "61881", "73235", "53014"} <=
+                        {s["stop_id"] for s in k86["stations"]})
+        m_ids = {s["stop_id"] for s in m86["stations"]}
+        self.assertTrue({"73239", "61985", "72334", "74292"} <= m_ids)
+        self.assertNotIn("53014", m_ids)
+        self.assertGreater(len(k86["shapes"]["13179"]), 600)
+        self.assertGreater(len(m86["shapes"]["13179"]), 500)
 
-        m86, _ = route_map("M86")
-        ids = {s["stop_id"] for s in m86["stations"]}
-        self.assertTrue({"73239", "72334", "74292"} <= ids)
-        self.assertNotIn("53014", ids)
-        self.assertTrue(all(len(points) > 500 for points in m86["shapes"].values()))
+        for sequence, code in [(15, "M86"), (22, "M86"), (23, "K86"), (40, "K86"), (47, "K86")]:
+            with self.subTest(sequence=sequence):
+                item = {"pattern_id": "13179:0", "matched_stop_sequence": sequence, "progress_m": None}
+                mark_map_segment(item, m_windows, False)
+                self.assertEqual(item["on_map_segment"], code == "M86")
+                mark_map_segment(item, k_windows, False)
+                self.assertEqual(item["on_map_segment"], code == "K86")
+
+        boundary = round(m_windows["13179:0"][1])
+        item = {"pattern_id": "13179:0", "matched_stop_sequence": 22, "progress_m": boundary + 1}
+        mark_map_segment(item, m_windows, False)
+        self.assertFalse(item["on_map_segment"])
+        mark_map_segment(item, k_windows, False)
+        self.assertTrue(item["on_map_segment"])
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})

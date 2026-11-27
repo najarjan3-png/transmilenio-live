@@ -5,9 +5,11 @@ El proyecto Vercel aislado usa este directorio. El mapa protegido está en
 mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
 El trazado y las estaciones se cargan por separado mediante
 `/api/fleet?view=route&q=M86`, incluso si el feed en vivo falla o no trae buses.
-El mapa M86 muestra Portal El Dorado → carrera 7 con calle 107A (incluida la
-variante ciclovía). El mapa K86 muestra la ida Portal El Dorado → Aeropuerto.
-Los buses del mapa se limitan al tramo confirmado del recorrido seleccionado.
+El mapa M86 muestra Portal El Dorado → carrera 7 con calle 107A, incluida la
+variante ciclovía. El mapa K86 incluye el sentido de regreso por la Séptima y
+la calle 26, además del tramo del aeropuerto. El feed usa códigos combinados
+como MK86 para ambos sentidos. El punto de giro y la secuencia de paradas del
+GTFS permiten asignar sus reportes GPS al sentido correspondiente.
 
 En Vercel, `TRANSIT_AUTH_MODE=vercel` requiere Vercel Authentication en **todos**
 los despliegues. En otros entornos configura `TRANSIT_BRIDGE_TOKEN` y usa

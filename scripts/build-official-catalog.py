@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from zipfile import ZipFile
 
-CODES = {"B16", "K16", "K23", "K86", "M86"}
+CODES = {"B16", "K16", "K23", "K86", "M86", "MK86", "M86-K86"}
 
 
 def build(path, source):
@@ -69,3 +69,4 @@ if __name__ == "__main__":
     data = json.dumps(build(args.zip, args.source), ensure_ascii=False, separators=(",", ":"))
     encoded = base64.encodebytes(gzip.compress(data.encode("utf-8"), mtime=0))
     args.output.write_bytes(encoded)
+

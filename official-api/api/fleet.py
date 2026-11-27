@@ -60,59 +60,84 @@ def reports(feed, routes, now):
 
 
 
-# These public route labels are directional views of GTFS patterns that can
-# contain an entire round trip. Stop IDs are from the bundled official feed.
-DISPLAY_ENDS = {"K86": ("53014", "Aeropuerto El Dorado"),
-                "M86": ("74292", "Carrera 7 con calle 107A")}
-DISPLAY_SHAPES = {"K86": {"13027", "13040"}, "M86": {"14066", "13821"}}
+# The feed publishes through-services under combined names. Split each
+# pattern at the official turning stop on the Seventh Avenue corridor.
+DUAL_CODES = {"K86", "M86"}
+DUAL_NAMES = DUAL_CODES | {"MK86", "M86-K86"}
+TURN_STOP = "74292"
+DISPLAY_LABELS = {"K86": "Carrera 7 con calle 107A → Calle 26 → Portal El Dorado y Aeropuerto",
+                  "M86": "Portal El Dorado → Carrera 7 con calle 107A"}
+DISPLAY_SHAPES = {"K86": {"13027", "13179", "13821"}, "M86": {"13179", "13821"}}
+
+
+def route_ids(data, code):
+    names = DUAL_NAMES if code in DUAL_CODES else {code}
+    return {id for id, name in data["routes"].items() if name in names}
+
+
+def directional_calls(code, calls):
+    turn = next((i for i, (_, id) in enumerate(calls) if id == TURN_STOP), None)
+    if code == "M86":
+        return (0, turn) if turn is not None else None
+    if turn is None:
+        return 0, len(calls) - 1
+    if turn < len(calls) - 1:
+        return turn, len(calls) - 1
 
 
 @lru_cache(maxsize=5)
 def route_map(code):
     data = catalog()
     shapes, stop_ids, windows = {}, set(), {}
-    end = DISPLAY_ENDS.get(code)
-    for route, name in data["routes"].items():
-        if name != code:
-            continue
+    label = DISPLAY_LABELS.get(code)
+    for route in sorted(route_ids(data, code)):
         for index, (shape, calls) in enumerate(data["patterns"][route]):
             points = data["shapes"][shape]
-            if end:
-                stop_index = next((i for i, (_, id) in enumerate(calls) if id == end[0]), None)
+            if label:
+                bounds = directional_calls(code, calls)
                 path = geometry(route, index)
-                if stop_index is None or path is None:
+                if bounds is None or path is None:
                     continue
+                start, end = bounds
                 _, distances, indices = path
-                first, last = indices[0], indices[stop_index]
+                first, last = indices[start], indices[end]
                 points = points[first:last + 1]
-                calls = calls[:stop_index + 1]
-                windows[f"{route}:{index}"] = (distances[first], distances[last], calls[-1][0])
+                begins_at_turn = code == "K86" and calls[start][1] == TURN_STOP
+                windows[f"{route}:{index}"] = (distances[first], distances[last],
+                    calls[start][0] + int(begins_at_turn), calls[end][0], begins_at_turn)
+                calls = calls[start:end + 1]
                 if shape not in DISPLAY_SHAPES[code]:
                     continue
-            shapes[shape] = points
-            stop_ids.update(id for _, id in calls)
+            if len(points) > len(shapes.get(shape, [])):
+                shapes[shape] = points
+                stop_ids.update(id for _, id in calls)
     result = {"route": code, "static_source": data["source"],
               "stations": [station(data, id) for id in sorted(stop_ids)], "shapes": shapes}
-    if end:
-        result["display_label"] = "Portal El Dorado → " + end[1]
+    if label:
+        result["display_label"] = label
     return result, windows
 
 
-def mark_map_segment(item, windows):
+def mark_map_segment(item, windows, exclusive):
     window = windows.get(item.get("pattern_id"))
-    progress = item["progress_m"]
-    if not window or progress is None:
-        item["on_map_segment"] = False
+    if window is None:
+        item["on_map_segment"] = exclusive and item.get("pattern_id") is None
         return
-    first, last, final_sequence = window
-    item["on_map_segment"] = first - 1 <= progress <= last + 1
+    first, last, initial_sequence, final_sequence, begins_at_turn = window
+    progress = item["progress_m"]
+    sequence = item["matched_stop_sequence"]
+    if progress is not None:
+        lower = round(first) + (1 if begins_at_turn else 0)
+        item["on_map_segment"] = lower <= progress <= round(last)
+    else:
+        item["on_map_segment"] = initial_sequence <= sequence <= final_sequence
     if item["on_map_segment"]:
         item["map_final_stop_sequence"] = final_sequence
 
 
 def query(code, limit=20):
     data = catalog()
-    routes = {id for id, short_name in data["routes"].items() if short_name == code}
+    routes = route_ids(data, code)
     if not routes:
         raise ValueError("Unsupported route")
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -122,7 +147,7 @@ def query(code, limit=20):
     map_data, windows = route_map(code)
     now = time.time()
     found = reports(feed, routes, now)
-    selected = found[:limit]
+    selected = found if code in DUAL_CODES else found[:limit]
     usable_updates = update_feed is not None and fresh(update_feed.header.timestamp, now)
     by_trip = updates_for(update_feed, {trip_key(v) for _, v in selected}, now) if usable_updates else {}
 
@@ -134,14 +159,21 @@ def query(code, limit=20):
                 "fresh": fresh(vehicle.timestamp, now), "stop_id": vehicle.stop_id or None,
                 "station_status": rt.VehiclePosition.VehicleStopStatus.Name(vehicle.current_status)}
         enrich(item, vehicle, by_trip.get(trip_key(vehicle)), now, data)
-        if code in DISPLAY_ENDS:
-            mark_map_segment(item, windows)
+        if code in DUAL_CODES:
+            name = data["routes"][vehicle.trip.route_id]
+            exclusive = code == "K86" and name in {"K86", "M86-K86"}
+            exclusive |= code == "M86" and all(
+                calls[-1][1] == TURN_STOP for _, calls in data["patterns"][vehicle.trip.route_id])
+            mark_map_segment(item, windows, exclusive)
+            if not item["on_map_segment"]:
+                continue
         vehicles.append(item)
 
     return {**map_data, "ok": True, "source": SOURCE, "catalog_date": "2026-11-27",
             "feed_timestamp": feed.header.timestamp,
             "trip_updates_timestamp": update_feed.header.timestamp if usable_updates else None,
-            "refresh_seconds": 30, "count": len(found), "vehicles": vehicles,
+            "refresh_seconds": 30, "count": len(vehicles) if code in DUAL_CODES else len(found),
+            "vehicles": vehicles[:limit],
             "note": "Positions are reported. ETA may be absent or estimated from recent GPS progress."}
 
 
@@ -181,7 +213,7 @@ class handler(BaseHTTPRequestHandler):
             page = Path(__file__).resolve().parents[1] / "tracker.html"
             return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
         code = params.get("q", [""])[0].strip().upper()
-        supported = sorted(set(catalog()["routes"].values()))
+        supported = sorted(set(catalog()["routes"].values()) - {"MK86", "M86-K86"})
         if code not in supported:
             return self.reply(400, {"ok": False, "error": "unsupported_route", "supported": supported})
         if params.get("view") == ["route"]:
