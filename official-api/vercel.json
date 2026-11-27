@@ -1,0 +1,8 @@
+{
+  "framework": null,
+  "functions": {
+    "api/fleet.py": {
+      "maxDuration": 30
+    }
+  }
+}
