@@ -54,12 +54,15 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        token=os.environ.get("TRANSIT_BRIDGE_TOKEN","")
-        if not token:
-            return self.reply(503,{"ok":False,"error":"bridge_not_configured"})
-        supplied=self.headers.get("Authorization","").encode()
-        if not hmac.compare_digest(supplied,("Bearer "+token).encode()):
-            return self.reply(401,{"ok":False,"error":"unauthorized"})
+        # Vercel mode requires project-level Vercel Authentication with ALL deployments protected.
+        # Never use this mode on a public project. Other deployments require a bearer token.
+        if os.environ.get("TRANSIT_AUTH_MODE") != "vercel" or os.environ.get("VERCEL") != "1":
+            token=os.environ.get("TRANSIT_BRIDGE_TOKEN","")
+            if not token:
+                return self.reply(503,{"ok":False,"error":"bridge_not_configured"})
+            supplied=self.headers.get("Authorization","").encode()
+            if not hmac.compare_digest(supplied,("Bearer "+token).encode()):
+                return self.reply(401,{"ok":False,"error":"unauthorized"})
         url=urlsplit(self.path)
         if url.path!="/api/fleet":
             return self.reply(404,{"ok":False,"error":"not_found"})
