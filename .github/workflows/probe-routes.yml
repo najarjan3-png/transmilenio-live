@@ -1,0 +1,20 @@
+name: Official route matching
+on:
+  push:
+    branches: [research/official-gtfs]
+    paths:
+      - '.github/workflows/probe-routes.yml'
+      - 'scripts/probe-routes.py'
+permissions:
+  contents: read
+jobs:
+  routes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install gtfs-realtime-bindings
+      - run: python scripts/probe-routes.py
