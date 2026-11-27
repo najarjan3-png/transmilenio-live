@@ -201,6 +201,8 @@ def corridors():
     grid = defaultdict(list)
     for key, points in data["shapes"].items():
         corridor = key.rsplit(":", 1)[0]
+        if corridor == "Av. 68":
+            continue
         for (lat, lon), (end_lat, end_lon) in zip(points, points[1:]):
             dx, dy = (end_lon - lon) * 110830, (end_lat - lat) * 111195
             length = dx * dx + dy * dy
@@ -227,7 +229,8 @@ def nearest_corridor(lat, lon, grid):
     return nearest
 
 
-CLOSURES = {"Séptima", "Calle 26", "Caracas", "Calle 80", "Autonorte", "NQS Central"}
+def operational_corridors():
+    return {key.rsplit(":", 1)[0] for key in corridors()[0]["shapes"]} - {"Av. 68"}
 
 
 def classify_stop(lat, lon):
@@ -297,7 +300,7 @@ def line_details(code):
 
 def integrated_map(view):
     data, grid = corridors()
-    result = {"route": "CORREDORES", "display_label": "Autonorte · NQS Central · Séptima · Calle 26",
+    result = {"route": "CORREDORES", "display_label": "Red troncal de Bogotá",
               "stations": []}
     if view in ("route", ""):
         result["shapes"] = data["shapes"]
@@ -368,7 +371,7 @@ class handler(BaseHTTPRequestHandler):
             returning = set(params.get("avoid_return", []))
             stations = station_index()
             if (origin not in stations or destination not in stations or (via and via not in stations)
-                    or not (outward | returning | ({closure} if closure else set())) <= CLOSURES):
+                    or not (outward | returning | ({closure} if closure else set())) <= operational_corridors()):
                 return self.reply(400, {"error": "invalid_itinerary"})
             closed = {closure} if closure else set()
             result = {"legs": make_plan(origin, destination, via, frozenset(outward | closed), classify_stop)}

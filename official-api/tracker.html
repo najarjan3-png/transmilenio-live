@@ -51,6 +51,8 @@
   #arrivals li { background: #233046; border: 1px solid #405277; border-radius: .55rem; padding: .5rem .65rem; }
   #arrivals strong { color: var(--stop); }
   #compare-results:empty { display: none; }
+  dialog { background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: 1rem; padding: 2rem; }
+  dialog::backdrop { background: #080b12cc; }
   #planner { margin-top: .85rem; }
   #plan-form fieldset { border: 1px solid var(--border); border-radius: .55rem; }
   #plan-form fieldset label { display: inline-block; margin-right: .6rem; font-size: .85rem; }
@@ -74,7 +76,7 @@
     </div>
     <div id="corridor-tools" class="toolbar" hidden>
       <label for="corridor">Corredor</label>
-      <select id="corridor"><option value="">Todos</option><option>Autonorte</option><option>NQS Central</option><option>Séptima</option><option>Calle 26</option><option>Calle 80</option><option>Caracas</option></select>
+      <select id="corridor"><option value="">Todos</option></select>
       <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
       <span id="corridor-legend"></span>
     </div>
@@ -107,8 +109,12 @@
       <label>Momento <select id="stage"><option value="home">CASA</option><option value="campus">JAVERIANA</option><option value="feeder-out">ALIMENTADOR IDA</option><option value="feeder-back">ALIMENTADOR REGRESO</option><option value="before" selected>Antes de abordar</option><option value="station">En la estación</option><option value="bus">En el bus</option></select></label>
       <label id="feeder-label" hidden>Alimentador <select id="feeder"><option value="">Elige ruta</option><option>17-3</option><option>K301</option></select></label>
       <button type="submit">Buscar ruta</button>
-      <button type="button" id="example-trip">Portal → Alcalá → Javeriana</button>
+      
     </form>
+    <div class="shortcuts" aria-label="Lugares frecuentes">
+      <button type="button" data-place="Javeriana" data-station="9116">Javeriana</button>
+      <button type="button" data-place="Casa" data-station="50372">Casa</button>
+    </div>
     <div id="plan-result" aria-live="polite"></div>
   </details>
   <div class="layout">
@@ -121,7 +127,12 @@
     </div>
     <section class="panel" aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
   </div>
-  <footer><p>Los marcadores se mueven cuando llega un GPS nuevo. Los tiempos de llegada son estimaciones.</p></footer>
+  <footer><p>Av. 68: geometría vial parcial © colaboradores de OpenStreetMap.</p><p>Los marcadores se mueven cuando llega un GPS nuevo. Los tiempos de llegada son estimaciones.</p></footer>
+  <dialog id="portal-secret" aria-labelledby="portal-secret-title">
+    <h2 id="portal-secret-title">Portal six seven</h2>
+    <p>JURGAY CARRILLO</p>
+    <form method="dialog"><button autofocus>Salir</button></form>
+  </dialog>
 </main>
 <script>
   const route = document.querySelector('#route');
@@ -135,12 +146,17 @@
   const corridorTools = document.querySelector('#corridor-tools');
   const corridor = document.querySelector('#corridor');
   const lineFilter = document.querySelector('#line-filter');
-  const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#e5a878'};
+  const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#4677bd', 'Américas': '#ff6262', 'Tunal': '#ffa15e', 'Usme': '#ffa15e',
+    'Suba': '#f6e254', 'Autosur': '#79cdff', 'Soacha': '#79cdff', 'Eje Ambiental': '#b5b1a0',
+    'Carrera 10': '#82d5cf', 'Ciudad de Cali': '#69c9a2', 'Calle 6': '#d5a4c6', 'Av. 68': '#88a7ba'};
   const legend = document.querySelector('#corridor-legend');
   for (const [label, color] of Object.entries(colors)) {
+    const filterOption = document.createElement('option');
+    filterOption.textContent = label;
+    corridor.append(filterOption);
     const item = document.createElement('span');
     item.style.color = color;
-    item.textContent = '● ' + label + '  ';
+    item.textContent = '● ' + (label === 'Av. 68' ? 'Av. 68 (tramo de referencia)' : label) + '  ';
     legend.append(item);
   }
   corridor.addEventListener('change', () => {
@@ -442,7 +458,11 @@
       } else map.setAttribute('viewBox', '0 0 760 640');
       for (const [id, shape] of shapes) {
         const line = svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
-        if (integrated) line.style.stroke = colors[id.split(':')[0]];
+        if (integrated) {
+          const name = id.split(':')[0];
+          line.style.stroke = colors[name];
+          if (name === 'Av. 68') line.style.strokeDasharray = '5 4';
+        }
       }
       for (const stop of data.stations) {
         const [cx, cy] = point(stop.latitude, stop.longitude);
@@ -557,6 +577,8 @@
   let stationRequest;
   function loadNetwork() {
     stationRequest ||= getFleet({view:'network'}, AbortSignal.timeout(12000)).then(data => {
+      stationChoice.set('Casa', '50372');
+      stationChoice.set('Javeriana', '9116');
       const list = document.querySelector('#network-stations');
       const nameCounts = new Map();
       for (const item of data.stations) nameCounts.set(item.name, (nameCounts.get(item.name) || 0) + 1);
@@ -574,7 +596,7 @@
   const roundTrip = document.querySelector('#round-trip');
   for (const [id, param] of [['avoid-out','avoid'], ['avoid-back','avoid_return']]) {
     const fieldset = document.querySelector('#' + id);
-    for (const name of Object.keys(colors)) {
+    for (const name of Object.keys(colors).filter(name => name !== 'Av. 68')) {
       const label = html(fieldset, 'label', '');
       const option = document.createElement('input');
       option.type = 'checkbox';
@@ -612,19 +634,34 @@
   planner.addEventListener('toggle', () => {
     if (planner.open) loadNetwork().catch(() => { planResult.textContent = 'No se pudo cargar el listado de estaciones.'; });
   });
-  document.querySelector('#example-trip').addEventListener('click', async () => {
-    try {
-      await loadNetwork();
-      for (const [field, id] of [['origin','6000'], ['via','2200'], ['destination','9116']]) {
-        document.querySelector('#' + field).value = [...stationChoice].find(([, value]) => value === id)?.[0] || '';
+  const secret = document.querySelector('#portal-secret');
+  const tripInputs = [...planForm.querySelectorAll('input[list]')];
+  let activeTripInput = tripInputs[0];
+  function showSecret(value) {
+    const normalized = value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '');
+    if (!/^portal(?:67|sixseven|seissiete|sesentaysiete)$/.test(normalized)) return false;
+    if (!secret.open) secret.showModal();
+    return true;
+  }
+  for (const input of tripInputs) {
+    input.addEventListener('focus', () => { activeTripInput = input; });
+    input.addEventListener('input', () => showSecret(input.value));
+  }
+  for (const button of document.querySelectorAll('[data-place]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await loadNetwork();
+        activeTripInput.value = button.dataset.place;
+      } catch {
+        planResult.textContent = 'No se pudo cargar el listado de estaciones.';
       }
-      planForm.requestSubmit();
-    } catch {
-      planResult.textContent = 'No se pudo cargar el ejemplo.';
-    }
-  });
+    });
+  }
+
   planForm.addEventListener('submit', async event => {
     event.preventDefault();
+    if (tripInputs.some(input => showSecret(input.value))) return;
     planResult.textContent = 'Buscando conexiones en el GTFS…';
     try {
       await loadNetwork();
@@ -665,8 +702,17 @@
         for (const [index, leg] of legs.entries()) {
           if (legs.length > 1) html(planResult, 'h2', index ? 'Después de tu parada intermedia' : 'Hasta tu parada intermedia');
           const list = html(planResult, 'ol', '');
-          for (const ride of leg) html(list, 'li', 'Toma ' + ride.route + ' (' + ride.direction + ') en ' +
-            ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
+          let boarded = false;
+          for (const ride of leg) {
+            if (ride.kind === 'walk') {
+              html(list, 'li', 'Conexión a pie: ' + ride.from + ' → ' + ride.to +
+                ' · ' + ride.meters + ' m en línea recta. Verifica el acceso peatonal.');
+            } else {
+              html(list, 'li', (boarded ? 'Transborda al ' : 'Toma ') + ride.route +
+                ' (' + ride.direction + ') en ' + ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
+              boarded = true;
+            }
+          }
           if (!leg.length) html(planResult, 'p', 'Ya estás en la estación de este tramo.');
         }
       }

@@ -4,6 +4,7 @@ from functools import lru_cache
 import gzip
 import heapq
 import json
+from math import ceil, hypot
 from pathlib import Path
 from collections import defaultdict
 
@@ -39,6 +40,7 @@ def planning_graph(closure, classify):
     blocked = {id for id, (_, lat, lon, _) in stop_rows.items()
                if closure and classify(lat, lon) in closure}
     graph = defaultdict(list)
+    platforms = defaultdict(list)
     for route_id, patterns in data["patterns"].items():
         code, name = data["routes"][route_id]
         if not code:
@@ -50,6 +52,7 @@ def planning_graph(closure, classify):
                 if stop in blocked:
                     continue
                 node = nodes[index]
+                platforms[group].append(stop)
                 graph[(group,)].append((node, 12, None))
                 graph[node].append(((group,), 0, None))
                 if index + 1 >= len(pattern):
@@ -59,6 +62,19 @@ def planning_graph(closure, classify):
                     continue
                 target = stop_rows[next_stop][3]
                 graph[node].append((nodes[index + 1], 1, (code, name, group, target)))
+    # Nearby platforms with different GTFS parent IDs can be used as an
+    # outdoor interchange. Keep these links distinct from an in-station transfer.
+    for index, (origin, from_ids) in enumerate(platforms.items()):
+        start = [stop_rows[id][1:3] for id in set(from_ids)]
+        for destination, to_ids in list(platforms.items())[index + 1:]:
+            finish = [stop_rows[id][1:3] for id in set(to_ids)]
+            meters = round(min(hypot((a - c) * 111195, (b - d) * 110830)
+                               for a, b in start for c, d in finish))
+            if meters > 240:
+                continue
+            cost = 5 + ceil(meters / 30)
+            graph[(origin,)].append(((destination,), cost, ("walk", origin, destination, meters)))
+            graph[(destination,)].append(((origin,), cost, ("walk", destination, origin, meters)))
     return graph
 
 
@@ -90,6 +106,12 @@ def plan_leg(origin, destination, graph):
     previous_pattern = None
     for node, ride in reversed(steps):
         if ride is None:
+            continue
+        if ride[0] == "walk":
+            _, group, target, meters = ride
+            rides.append({"kind": "walk", "from": stations[group]["name"],
+                          "to": stations[target]["name"], "meters": meters})
+            previous_pattern = None
             continue
         code, name, group, target = ride
         pattern = node[:2]

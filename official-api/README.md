@@ -49,3 +49,5 @@ El planificador de estaciones y distancias usa el catálogo oficial GTFS estáti
 Los cierres son simulaciones que excluyen paradas próximas al corredor elegido.
 Los ejes del mapa provienen de los [Trazados Troncales de TransMilenio](https://datosabiertos.bogota.gov.co/dataset/trazados-troncales-de-transmilenio),
 publicados por TransMilenio S.A. bajo CC BY 4.0.
+
+La Av. 68 muestra tramos viales de referencia de OpenStreetMap (© sus colaboradores, ODbL). Se dibujan como una capa de contexto y se excluyen del planificador y del filtro GPS.
