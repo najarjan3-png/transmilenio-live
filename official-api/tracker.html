@@ -22,6 +22,7 @@
   <h1>TransMilenio Live</h1>
   <label>Ruta <select id="route"><option>B16</option><option>K16</option><option>K23</option><option>K86</option><option>M86</option></select></label>
 </header>
+<p id="route-label"></p>
 <p id="status" role="status">Consultando posiciones oficiales…</p>
 <div class="layout">
   <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
@@ -34,9 +35,12 @@
   const detail = document.querySelector('#detail');
   const status = document.querySelector('#status');
   const heading = document.querySelector('#heading');
+  const routeLabel = document.querySelector('#route-label');
+  const initialRoute = new URLSearchParams(location.search).get('q');
+  if ([...route.options].some(option => option.value === initialRoute)) route.value = initialRoute;
   const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
   const ns = 'http://www.w3.org/2000/svg';
-  let selected, timer, controller;
+  let selected, timer, controller, staticRoute;
 
   function svg(name, attributes, label) {
     const node = document.createElementNS(ns, name);
@@ -60,12 +64,12 @@
   function render(data) {
     map.replaceChildren();
     detail.replaceChildren();
-    const vehicles = data.vehicles.filter(bus => bus.fresh);
+    routeLabel.textContent = data.display_label || "";
+    const vehicles = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
     const shapes = Object.values(data.shapes);
-    const points = [...shapes.flat(), ...data.stations.map(s => [s.latitude, s.longitude]),
-                    ...vehicles.map(v => [v.latitude, v.longitude])];
+    const points = [...shapes.flat(), ...data.stations.map(s => [s.latitude, s.longitude])];
     if (points.length) {
       const latitudes = points.map(p => p[0]);
       const longitudes = points.map(p => p[1]);
@@ -96,13 +100,15 @@
       html(detail, 'p', 'Reporte GPS · ' + clock.format(bus.reported_at * 1000));
       if (bus.station_reference) html(detail, 'p', 'Estación de referencia · ' +
         (bus.station_reference.parent_station_name || bus.station_reference.name));
-      if (bus.destination) html(detail, 'p', 'Destino del trazado · ' + bus.destination.name);
+      if (bus.destination && !data.display_label) html(detail, 'p', 'Destino del trazado · ' + bus.destination.name);
       if (bus.direction) {
         const label = bus.direction.source === 'gtfs_shape_toward_station' ? 'Rumbo del trazado' : 'Rumbo observado';
         html(detail, 'p', label + ' · ' + bus.direction.bearing_deg + '°');
       }
       const list = html(detail, 'ul', '');
-      for (const stop of bus.upcoming_stations) {
+      const upcoming = bus.upcoming_stations.filter(stop =>
+        bus.map_final_stop_sequence == null || stop.stop_sequence <= bus.map_final_stop_sequence);
+      for (const stop of upcoming) {
         const name = stop.parent_station_name || stop.name;
         const meters = stop.route_distance_m ?? stop.straight_line_distance_m;
         const distanceLabel = meters + (stop.route_distance_m == null ? ' m en línea recta' : ' m por el trazado');
@@ -112,17 +118,19 @@
         const eta = arrival ? clock.format(arrival.arrival_at * 1000) + ' aprox. · ' + source : 'sin estimación';
         html(list, 'li', [name, distanceLabel, eta].join(' · '));
       }
-      if (!bus.upcoming_stations.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
+      if (!upcoming.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
     } else {
       for (const current of vehicles) {
         html(detail, 'button', 'Bus ' + current.vehicle_id).onclick = () => {
           selected = current.vehicle_id; render(data);
         };
       }
-      if (!vehicles.length) html(detail, 'p', 'Sin reportes GPS recientes para esta ruta.');
+      if (!vehicles.length && data.feed_timestamp) html(detail, 'p', 'Sin reportes GPS recientes para este recorrido.');
     }
-    status.textContent = vehicles.length + ' reportes recientes · feed de las ' +
-      clock.format(data.feed_timestamp * 1000) + ' · hora Bogotá';
+    if (data.feed_timestamp) {
+      status.textContent = vehicles.length + ' reportes GPS recientes en el recorrido · feed de las ' +
+        clock.format(data.feed_timestamp * 1000) + ' · hora Bogotá';
+    }
   }
 
   async function refresh() {
@@ -131,18 +139,25 @@
     if (document.hidden) return;
     const request = new AbortController();
     controller = request;
-    try {
-      const params = new URLSearchParams({q: route.value, limit: '50'});
-      const response = await fetch('/api/fleet?' + params, {signal: request.signal});
+    const code = route.value;
+    async function get(params) {
+      const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal: request.signal});
       if (!response.ok) throw new Error('Feed unavailable');
-      const data = await response.json();
-      if (!request.signal.aborted) render(data);
+      return response.json();
+    }
+    try {
+      if (staticRoute?.route !== code) {
+        const data = await get({q: code, view: 'route'});
+        if (request.signal.aborted) return;
+        staticRoute = data;
+        render({...staticRoute, vehicles: []});
+      }
+      const live = await get({q: code, limit: '50'});
+      if (!request.signal.aborted) render({...live, ...staticRoute});
     } catch {
       if (!request.signal.aborted) {
-        map.replaceChildren();
-        detail.replaceChildren();
-        heading.textContent = 'Vehículos';
-        status.textContent = 'Datos en vivo no disponibles. Reintentando…';
+        if (staticRoute?.route === code) render({...staticRoute, vehicles: []});
+        status.textContent = 'Datos en vivo no disponibles. Reintentando.';
       }
     } finally {
       if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh, 30000);

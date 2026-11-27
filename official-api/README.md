@@ -3,7 +3,11 @@
 El proyecto Vercel aislado usa este directorio. El mapa protegido está en
 `/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 30 segundos
 mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
-M86 puede no tener coincidencias en un momento dado.
+El trazado y las estaciones se cargan por separado mediante
+`/api/fleet?view=route&q=M86`, incluso si el feed en vivo falla o no trae buses.
+El mapa M86 muestra Portal El Dorado → carrera 7 con calle 107A (incluida la
+variante ciclovía). El mapa K86 muestra la ida Portal El Dorado → Aeropuerto.
+Los buses del mapa se limitan al tramo confirmado del recorrido seleccionado.
 
 En Vercel, `TRANSIT_AUTH_MODE=vercel` requiere Vercel Authentication en **todos**
 los despliegues. En otros entornos configura `TRANSIT_BRIDGE_TOKEN` y usa

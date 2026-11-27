@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api.fleet import handler
+from api.fleet import handler, mark_map_segment, route_map
 from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
 
 
@@ -55,6 +55,26 @@ class TrackingTest(unittest.TestCase):
         stop.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
         self.assertEqual(arrival(vehicle, update, [16, "61850"], 15, 110, catalog()), (None, True))
 
+    def test_dual_route_maps_end_at_the_requested_destinations(self):
+        k86, windows = route_map("K86")
+        self.assertEqual({s["stop_id"] for s in k86["stations"]},
+                         {"73235", "52733", "60140", "53037", "53014"})
+        self.assertTrue(all(len(points) < 120 for points in k86["shapes"].values()))
+        first, last, sequence = windows["13027:0"]
+        item = {"pattern_id": "13027:0", "progress_m": round(last + 10)}
+        mark_map_segment(item, windows)
+        self.assertFalse(item["on_map_segment"])
+        item["progress_m"] = round((first + last) / 2)
+        mark_map_segment(item, windows)
+        self.assertTrue(item["on_map_segment"])
+        self.assertEqual(item["map_final_stop_sequence"], sequence)
+
+        m86, _ = route_map("M86")
+        ids = {s["stop_id"] for s in m86["stations"]}
+        self.assertTrue({"73239", "72334", "74292"} <= ids)
+        self.assertNotIn("53014", ids)
+        self.assertTrue(all(len(points) > 500 for points in m86["shapes"].values()))
+
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})
     def test_auth_covers_api_and_map(self):
@@ -65,6 +85,8 @@ class TrackingTest(unittest.TestCase):
                 for path, token, expected in [
                     ("/api/fleet?q=K23", "", 401),
                     ("/api/fleet?view=map", "", 401),
+                    ("/api/fleet?q=M86&view=route", "", 401),
+                    ("/api/fleet?q=M86&view=route", "Bearer local-test-only", 200),
                     ("/api/fleet?view=map", "Bearer local-test-only", 200),
                     ("/api/fleet?q=K23&limit=99", "Bearer local-test-only", 400),
                 ]:

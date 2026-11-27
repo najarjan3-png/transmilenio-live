@@ -1,5 +1,6 @@
 """Protected, read-only official GTFS fleet endpoint."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import hmac
 from http.server import BaseHTTPRequestHandler
 import json
@@ -12,7 +13,7 @@ from urllib.request import urlopen
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api._tracking import catalog, enrich, fresh, station, trip_key, updates_for
+from api._tracking import catalog, enrich, fresh, geometry, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
@@ -58,6 +59,57 @@ def reports(feed, routes, now):
     return sorted(found.items(), key=lambda entry: (-entry[1].timestamp, entry[0]))
 
 
+
+# These public route labels are directional views of GTFS patterns that can
+# contain an entire round trip. Stop IDs are from the bundled official feed.
+DISPLAY_ENDS = {"K86": ("53014", "Aeropuerto El Dorado"),
+                "M86": ("74292", "Carrera 7 con calle 107A")}
+DISPLAY_SHAPES = {"K86": {"13027", "13040"}, "M86": {"14066", "13821"}}
+
+
+@lru_cache(maxsize=5)
+def route_map(code):
+    data = catalog()
+    shapes, stop_ids, windows = {}, set(), {}
+    end = DISPLAY_ENDS.get(code)
+    for route, name in data["routes"].items():
+        if name != code:
+            continue
+        for index, (shape, calls) in enumerate(data["patterns"][route]):
+            points = data["shapes"][shape]
+            if end:
+                stop_index = next((i for i, (_, id) in enumerate(calls) if id == end[0]), None)
+                path = geometry(route, index)
+                if stop_index is None or path is None:
+                    continue
+                _, distances, indices = path
+                first, last = indices[0], indices[stop_index]
+                points = points[first:last + 1]
+                calls = calls[:stop_index + 1]
+                windows[f"{route}:{index}"] = (distances[first], distances[last], calls[-1][0])
+                if shape not in DISPLAY_SHAPES[code]:
+                    continue
+            shapes[shape] = points
+            stop_ids.update(id for _, id in calls)
+    result = {"route": code, "static_source": data["source"],
+              "stations": [station(data, id) for id in sorted(stop_ids)], "shapes": shapes}
+    if end:
+        result["display_label"] = "Portal El Dorado → " + end[1]
+    return result, windows
+
+
+def mark_map_segment(item, windows):
+    window = windows.get(item.get("pattern_id"))
+    progress = item["progress_m"]
+    if not window or progress is None:
+        item["on_map_segment"] = False
+        return
+    first, last, final_sequence = window
+    item["on_map_segment"] = first - 1 <= progress <= last + 1
+    if item["on_map_segment"]:
+        item["map_final_stop_sequence"] = final_sequence
+
+
 def query(code, limit=20):
     data = catalog()
     routes = {id for id, short_name in data["routes"].items() if short_name == code}
@@ -67,6 +119,7 @@ def query(code, limit=20):
         positions = executor.submit(read_feed, SOURCE)
         updates = executor.submit(optional_updates)
         feed, update_feed = positions.result(), updates.result()
+    map_data, windows = route_map(code)
     now = time.time()
     found = reports(feed, routes, now)
     selected = found[:limit]
@@ -80,16 +133,15 @@ def query(code, limit=20):
                 "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now - vehicle.timestamp)),
                 "fresh": fresh(vehicle.timestamp, now), "stop_id": vehicle.stop_id or None,
                 "station_status": rt.VehiclePosition.VehicleStopStatus.Name(vehicle.current_status)}
-        vehicles.append(enrich(item, vehicle, by_trip.get(trip_key(vehicle)), now, data))
+        enrich(item, vehicle, by_trip.get(trip_key(vehicle)), now, data)
+        if code in DISPLAY_ENDS:
+            mark_map_segment(item, windows)
+        vehicles.append(item)
 
-    stop_ids = {id for route in routes for _, calls in data["patterns"][route] for _, id in calls}
-    return {"ok": True, "source": SOURCE, "route": code, "catalog_date": "2026-11-27",
-            "static_source": data["source"], "feed_timestamp": feed.header.timestamp,
+    return {**map_data, "ok": True, "source": SOURCE, "catalog_date": "2026-11-27",
+            "feed_timestamp": feed.header.timestamp,
             "trip_updates_timestamp": update_feed.header.timestamp if usable_updates else None,
             "refresh_seconds": 30, "count": len(found), "vehicles": vehicles,
-            "stations": [station(data, id) for id in sorted(stop_ids)],
-            "shapes": {id: data["shapes"][id] for id in
-                       sorted({shape for route in routes for shape, _ in data["patterns"][route]})},
             "note": "Positions are reported. ETA may be absent or estimated from recent GPS progress."}
 
 
@@ -132,6 +184,8 @@ class handler(BaseHTTPRequestHandler):
         supported = sorted(set(catalog()["routes"].values()))
         if code not in supported:
             return self.reply(400, {"ok": False, "error": "unsupported_route", "supported": supported})
+        if params.get("view") == ["route"]:
+            return self.reply(200, route_map(code)[0])
         try:
             limit = int(params.get("limit", ["20"])[0])
             if not 1 <= limit <= 50:
