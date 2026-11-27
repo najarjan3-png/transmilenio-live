@@ -1,7 +1,7 @@
 # TransMilenio Live · GTFS oficial
 
 El proyecto Vercel aislado usa este directorio. El mapa protegido está en
-`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 30 segundos
+`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 15 segundos
 mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
 El trazado y las estaciones se cargan por separado mediante
 `/api/fleet?view=route&q=M86`, incluso si el feed en vivo falla o no trae buses.
@@ -24,8 +24,8 @@ del trazado se devuelven por separado.
 `direction.source` distingue el rumbo informado, el observado con dos reportes
 GPS y el rumbo geométrico del trazado. Cada llegada indica su fuente. Se prefieren
 las llegadas oficiales y los horarios ajustados por retraso oficial para el mismo
-viaje programado. En su ausencia puede estimarse la llegada a la siguiente
-estación con dos muestras GPS válidas en ese tramo. La estimación supone que se
+viaje programado. En su ausencia puede estimarse la llegada a las próximas
+estaciones con dos muestras GPS válidas del mismo viaje y hasta diez minutos de horizonte. La estimación supone que se
 mantiene la velocidad observada y se omite si falta evidencia. La memoria de
 muestras dura como máximo dos minutos por instancia y puede perderse entre
 solicitudes.

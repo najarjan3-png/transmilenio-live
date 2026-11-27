@@ -35,12 +35,13 @@ class TrackingTest(unittest.TestCase):
         vehicle.current_stop_sequence = 99
         self.assertIsNone(match(data, vehicle))
 
-    def test_motion_uses_distinct_samples_on_same_segment(self):
+    def test_motion_uses_distinct_samples_on_the_same_forward_trip(self):
         _observations.clear()
         self.assertIsNone(observe(report(), "12820", 0, 15, (100, 0, 0), 100))
         self.assertIsNone(observe(report(), "12820", 0, 15, (100, 0, 0), 105))
         self.assertEqual(observe(report(130, 4.651), "12820", 0, 15, (220, 0, 0), 131), (4, 0))
-        self.assertIsNone(observe(report(160), "12820", 0, 16, (300, 0, 0), 161))
+        self.assertEqual(observe(report(160, 4.652), "12820", 0, 16, (340, 0, 0), 161), (4, 0))
+        self.assertIsNone(observe(report(190, 4.653), "12820", 0, 15, (460, 0, 0), 191))
 
     def test_arrival_rejects_past_events_and_skipped_stops(self):
         vehicle = report()

@@ -8,6 +8,7 @@ import math
 import os
 import time
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
@@ -19,6 +20,9 @@ BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
 ARRIVALS = BASE + "tripupdates.pb"
 MAX_BYTES = 64 * 1024 * 1024
+REFRESH_SECONDS = 15
+_feed_cache = {}
+_feed_locks = {url: Lock() for url in (SOURCE, ARRIVALS)}
 
 
 def read_feed(url):
@@ -34,9 +38,20 @@ def read_feed(url):
     return feed
 
 
+def recent_feed(url):
+    # Share upstream samples among route requests on this instance.
+    with _feed_locks[url]:
+        cached = _feed_cache.get(url)
+        if cached and time.monotonic() - cached[0] < 12:
+            return cached[1]
+        feed = read_feed(url)
+        _feed_cache[url] = (time.monotonic(), feed)
+        return feed
+
+
 def optional_updates():
     try:
-        return read_feed(ARRIVALS)
+        return recent_feed(ARRIVALS)
     except Exception:
         return None
 
@@ -141,7 +156,7 @@ def query(code, limit=20):
     if not routes:
         raise ValueError("Unsupported route")
     with ThreadPoolExecutor(max_workers=2) as executor:
-        positions = executor.submit(read_feed, SOURCE)
+        positions = executor.submit(recent_feed, SOURCE)
         updates = executor.submit(optional_updates)
         feed, update_feed = positions.result(), updates.result()
     map_data, windows = route_map(code)
@@ -172,7 +187,7 @@ def query(code, limit=20):
     return {**map_data, "ok": True, "source": SOURCE, "catalog_date": "2026-11-27",
             "feed_timestamp": feed.header.timestamp,
             "trip_updates_timestamp": update_feed.header.timestamp if usable_updates else None,
-            "refresh_seconds": 30, "count": len(vehicles) if code in DUAL_CODES else len(found),
+            "refresh_seconds": REFRESH_SECONDS, "count": len(vehicles) if code in DUAL_CODES else len(found),
             "vehicles": vehicles[:limit],
             "note": "Positions are reported. ETA may be absent or estimated from recent GPS progress."}
 

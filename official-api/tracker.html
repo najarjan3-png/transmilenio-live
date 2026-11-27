@@ -28,7 +28,7 @@
   <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
   <section aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
 </div>
-<p>El mapa muestra los últimos reportes GPS. Las llegadas calculadas por avance reciente pueden cambiar si el bus se detiene.</p>
+<p>Los buses se animan entre posiciones GPS recibidas. Las llegadas son aproximadas y se recalculan con los reportes nuevos.</p>
 <script>
   const route = document.querySelector('#route');
   const map = document.querySelector('#map');
@@ -40,7 +40,9 @@
   if ([...route.options].some(option => option.value === initialRoute)) route.value = initialRoute;
   const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
   const ns = 'http://www.w3.org/2000/svg';
-  let selected, timer, controller, staticRoute;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let selected, timer, controller, staticRoute, plottedRoute;
+  let plotted = new Map();
 
   function svg(name, attributes, label) {
     const node = document.createElementNS(ns, name);
@@ -66,6 +68,9 @@
     detail.replaceChildren();
     routeLabel.textContent = data.display_label || "";
     const vehicles = data.vehicles.filter(bus => bus.fresh && bus.on_map_segment !== false);
+    const previous = plottedRoute === data.route ? plotted : new Map();
+    plottedRoute = data.route;
+    plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
     const shapes = Object.values(data.shapes);
@@ -88,6 +93,14 @@
         const label = 'Bus ' + current.vehicle_id;
         const marker = svg('circle', {cx, cy, r: 7, class: current === bus ? 'bus selected' : 'bus',
                                       role: 'button', tabindex: '0', 'aria-label': label}, label);
+        const before = previous.get(current.vehicle_id);
+        if (before && before.reported_at < current.reported_at && !reduceMotion.matches) {
+          const [oldX, oldY] = point(before.latitude, before.longitude);
+          marker.animate([
+            {transform: 'translate(' + (oldX - cx) + 'px,' + (oldY - cy) + 'px)'},
+            {transform: 'translate(0,0)'}
+          ], {duration: 900, easing: 'ease-out'});
+        }
         const choose = () => { selected = current.vehicle_id; render(data); };
         marker.addEventListener('click', choose);
         marker.addEventListener('keydown', event => {
@@ -115,7 +128,11 @@
         const arrival = stop.arrival;
         const source = arrival?.source === 'recent_gps_progress' ? 'avance GPS'
           : arrival?.source === 'static_schedule_adjusted_by_official_delay' ? 'horario ajustado' : 'feed oficial';
-        const eta = arrival ? clock.format(arrival.arrival_at * 1000) + ' aprox. · ' + source : 'sin estimación';
+        const seconds = arrival ? arrival.arrival_at - Date.now() / 1000 : 0;
+        const eta = seconds > 0
+          ? (seconds <= 60 ? '<1 min' : '~' + Math.round(seconds / 60) + ' min') +
+            ' · ' + clock.format(arrival.arrival_at * 1000) + ' · ' + source
+          : 'sin estimación';
         html(list, 'li', [name, distanceLabel, eta].join(' · '));
       }
       if (!upcoming.length) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
@@ -140,6 +157,7 @@
     const request = new AbortController();
     controller = request;
     const code = route.value;
+    let refreshSeconds = 15;
     async function get(params) {
       const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal: request.signal});
       if (!response.ok) throw new Error('Feed unavailable');
@@ -153,6 +171,7 @@
         render({...staticRoute, vehicles: []});
       }
       const live = await get({q: code, limit: '50'});
+      refreshSeconds = live.refresh_seconds || refreshSeconds;
       if (!request.signal.aborted) render({...live, ...staticRoute});
     } catch {
       if (!request.signal.aborted) {
@@ -160,7 +179,7 @@
         status.textContent = 'Datos en vivo no disponibles. Reintentando.';
       }
     } finally {
-      if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh, 30000);
+      if (!request.signal.aborted && !document.hidden) timer = setTimeout(refresh, refreshSeconds * 1000);
     }
   }
 

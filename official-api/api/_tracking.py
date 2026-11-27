@@ -241,11 +241,11 @@ def enrich(item, vehicle, update, now, data):
         stop["straight_line_distance_m"] = round(distance(position, (stop["latitude"], stop["longitude"])))
         stop["route_distance_m"] = round(cumulative[indices[index]] - progress) if projection else None
         stop["arrival"], blocked = arrival(vehicle, update, calls[index], index, now, data)
-        if index == call_index and motion and not stopped and not blocked and not stop["arrival"]:
+        if motion and not stopped and not blocked and not stop["arrival"]:
             meters = stop["route_distance_m"]
             if meters and meters >= 25:
                 projected_at = vehicle.timestamp + meters / motion[0]
-                if 0 < projected_at - now <= 300:
+                if 0 < projected_at - now <= 600:
                     stop["arrival"] = future_arrival(
                         round(projected_at), now, "recent_gps_progress", vehicle.timestamp)
         item["upcoming_stations"].append(stop)
@@ -253,7 +253,7 @@ def enrich(item, vehicle, update, now, data):
 
 
 def observe(vehicle, route, pattern_index, call_index, projection, now):
-    """Use two distinct source timestamps from the same matched trip segment."""
+    """Use distinct GPS timestamps on the same active trip and ordered shape."""
     key = trip_key(vehicle)
     if not projection or not all(key):
         return None
@@ -276,7 +276,8 @@ def observe(vehicle, route, pattern_index, call_index, projection, now):
     previous, current = sample
     elapsed = current[0] - previous[0]
     delta = current[2] - previous[2]
-    if previous[1] != current[1] or not 8 <= elapsed <= 90 or delta < 25:
+    if (previous[1][:2] != current[1][:2] or previous[1][2] > current[1][2]
+            or not 8 <= elapsed <= 90 or delta < 25):
         return None
     speed = delta / elapsed
     if not 1.5 <= speed <= 25:
