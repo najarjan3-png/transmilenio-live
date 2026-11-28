@@ -1,8 +1,7 @@
 # TransMilenio Live · GTFS oficial
 
 El proyecto Vercel aislado usa este directorio. El mapa protegido está en
-`/api/fleet?view=map` y consulta `/api/fleet?q=B16&limit=50` cada 10 segundos
-mientras la pestaña está visible. Rutas del catálogo: B16, K16, K23, K86 y M86.
+`/api/fleet?view=map` y consulta las posiciones cada 6 segundos mientras la pestaña está visible.
 El trazado y las estaciones se cargan por separado mediante
 `/api/fleet?view=route&q=M86`, incluso si el feed en vivo falla o no trae buses.
 El mapa M86 muestra Portal El Dorado → carrera 7 con calle 107A, incluida la
@@ -31,12 +30,7 @@ muestras dura como máximo dos minutos por instancia y puede perderse entre
 solicitudes.
 
 El catálogo estático deriva del [GTFS oficial de TransMilenio S.A.](https://datosabiertos.bogota.gov.co/dataset/especificacion-gtfs-general-transport-feed-specification-sitp),
-con licencia CC BY-SA 4.0. Distribuye solo el subconjunto de las cinco rutas.
-Para refrescarlo, descarga el ZIP oficial y, desde la raíz, ejecuta:
-
-```sh
-python scripts/build-official-catalog.py GTFS_AAAAMMDD.zip URL_OFICIAL official-api/catalog.b64
-```
+con licencia CC BY-SA 4.0. Incluye todos los códigos del archivo oficial.
 
 Pruebas desde `official-api`:
 

@@ -138,6 +138,14 @@ class TrackingTest(unittest.TestCase):
                 data = route_catalog(index, code)
                 self.assertTrue(route_map(code, data)[0]["stations"])
 
+    def test_upstream_failure_is_not_reported_as_an_empty_fleet(self):
+        api = object.__new__(handler)
+        with patch.object(api, "reply") as reply:
+            with patch("api.fleet.recent_feed", side_effect=OSError("feed unavailable")):
+                api.route_request({"q": ["C25"], "view": ["live"]})
+            self.assertEqual(reply.call_args.args[0], 502)
+            self.assertEqual(reply.call_args.args[1]["error"], "official_feed_unavailable")
+
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})
     def test_auth_covers_api_and_map(self):
