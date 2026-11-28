@@ -1,0 +1,30 @@
+name: Audit route coverage
+on:
+  push:
+    paths:
+      - '.github/workflows/audit-route-coverage.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compare static route coverage
+        run: |
+          python - <<'PY'
+          import urllib.request, tempfile, zipfile, csv, io, json, gzip, base64, collections
+          url="https://storage.googleapis.com/gtfs-estaticos/GTFS_20261127.zip"
+          with tempfile.TemporaryFile() as f:
+              with urllib.request.urlopen(url,timeout=90) as r:
+                  while chunk:=r.read(1048576): f.write(chunk)
+              f.seek(0)
+              with zipfile.ZipFile(f) as z:
+                  with z.open("routes.txt") as raw:
+                      rows=list(csv.DictReader(io.TextIOWrapper(raw,encoding="utf-8-sig")))
+          deployed={"17-3","B16","B23","K16","K23","K301","K86","M86"}
+          codes={r["route_short_name"].strip().upper() for r in rows if r["route_short_name"].strip()}
+          missing=sorted(codes-deployed)
+          cat=json.loads(gzip.decompress(base64.b64decode(open("official-api/catalog.b64","rb").read())))
+          print("AUDIT",json.dumps({"source":url,"records":len(rows),"unique_codes":len(codes),"supported_present":sorted(codes&deployed),"missing_count":len(missing),"missing":missing,"catalog_codes":sorted(set(cat["routes"].values()))},ensure_ascii=False))
+          PY
