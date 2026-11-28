@@ -1,0 +1,45 @@
+name: Refresh official GTFS catalog
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/refresh-official-gtfs.yml]
+  schedule:
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: official-gtfs-catalog
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: research/official-gtfs
+      - name: Build and publish if the official archive changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          branch=refs/heads/official-gtfs-data
+          old="$(git ls-remote origin "$branch" | cut -f1)"
+          if [ -n "$old" ]; then
+            git fetch --depth=1 origin "$branch"
+            git archive FETCH_HEAD | tar -x -C "$work"
+          fi
+          previous="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$work/manifest.json" 2>/dev/null || true)"
+          python scripts/build-official-catalog.py --output "$work"
+          current="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$work/manifest.json")"
+          if [ "$current" = "$previous" ]; then exit 0; fi
+          for dir in "$work"/v*-*; do
+            name="${dir##*/}"
+            if [ "$name" != "$current" ] && [ "$name" != "$previous" ]; then rm -r -- "$dir"; fi
+          done
+          git --work-tree="$work" read-tree --empty
+          git --work-tree="$work" add -f -A -- "$work"
+          tree="$(git write-tree)"
+          commit="$(git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit-tree "$tree" -m "Publish official GTFS $current")"
+          git push --force-with-lease="$branch:$old" origin "$commit:$branch"
