@@ -7,10 +7,11 @@ from unittest.mock import patch
 
 from google.transit import gtfs_realtime_pb2 as rt
 
-from api.fleet import corridors, handler, mark_map_segment, nearest_corridor, route_map, classify_stop
+from api.fleet import corridors, handler, mark_map_segment, nearest_corridor, route_map, classify_stop, route_catalog
 from api._network import make_plan, plan_choices
+from api._catalog import manifest, static_route
 from api._tracking import geometry, planned_arrival
-from api._tracking import _observations, arrival, catalog, future_arrival, match, observe, station
+from api._tracking import _observations, arrival, future_arrival, match, observe, station
 
 
 def report(timestamp=100, latitude=4.65):
@@ -30,7 +31,7 @@ def report(timestamp=100, latitude=4.65):
 
 class TrackingTest(unittest.TestCase):
     def test_station_and_reference_sequence(self):
-        data = catalog()
+        data = static_route("12820")
         self.assertIn("Av. Rojas", station(data, "61850")["parent_station_name"])
         vehicle = report()
         self.assertEqual(match(data, vehicle)[2], "route_stop_sequence")
@@ -52,15 +53,15 @@ class TrackingTest(unittest.TestCase):
         update.vehicle.CopyFrom(vehicle.vehicle)
         stop = update.stop_time_update.add(stop_sequence=16, stop_id="61850")
         stop.arrival.time = 150
-        eta, _ = arrival(vehicle, update, [16, "61850"], 15, 110, catalog())
+        eta, _ = arrival(vehicle, update, [16, "61850"], 15, 110, static_route("12820"))
         self.assertEqual(eta["seconds"], 40)
         self.assertIsNone(future_arrival(109, 110, "test", 100))
         stop.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
-        self.assertEqual(arrival(vehicle, update, [16, "61850"], 15, 110, catalog()), (None, True))
+        self.assertEqual(arrival(vehicle, update, [16, "61850"], 15, 110, static_route("12820")), (None, True))
 
     def test_dual_route_maps_include_the_corridor_and_split_combined_reports(self):
-        k86, k_windows = route_map("K86")
-        m86, m_windows = route_map("M86")
+        k86, k_windows = route_map("K86", route_catalog(manifest(), "K86"))
+        m86, m_windows = route_map("M86", route_catalog(manifest(), "M86"))
         self.assertTrue({"74292", "72331", "61881", "73235", "53014"} <=
                         {s["stop_id"] for s in k86["stations"]})
         m_ids = {s["stop_id"] for s in m86["stations"]}
@@ -85,7 +86,7 @@ class TrackingTest(unittest.TestCase):
         self.assertTrue(item["on_map_segment"])
 
     def test_prado_grande_and_long_scheduled_duration(self):
-        data = catalog()
+        data = static_route("13050")
         stops = [stop_id for _, stop_id in data["patterns"]["13050"][0][1]]
         prado = stops.index("53505")
         self.assertEqual(stops[prado:prado + 3], ["53505", "53506", "53210"])
@@ -107,17 +108,18 @@ class TrackingTest(unittest.TestCase):
 
     def test_waypoint_planning_and_simulated_closures(self):
         legs = make_plan("6000", "9116", "2200", "", classify_stop)
-        self.assertEqual([[ride["route"] for ride in leg] for leg in legs], [["B16"], ["L18"]])
-        self.assertIsNone(make_plan("6000", "9116", "2200", "Calle 26", classify_stop))
+        self.assertEqual(len(legs), 2)
+        self.assertIn("Alcalá", legs[0][-1]["to"])
+        closed = make_plan("6000", "9116", "2200", "Calle 26", classify_stop)
+        self.assertNotEqual(closed, legs)
         data, _ = corridors()
         self.assertIn("17-3", data["routes"].values())
         self.assertIn("K301", data["routes"].values())
 
     def test_hayuelos_to_javeriana_connects_the_two_rojas_stop_ids(self):
         steps, = make_plan("50372", "9116", "", "", classify_stop)
-        self.assertEqual([step.get("route") for step in steps], ["K301", None, "B23"])
-        self.assertEqual(steps[1]["kind"], "walk")
-        self.assertLess(steps[1]["meters"], 150)
+        self.assertEqual(steps[-1]["to"], "Av. 39")
+        self.assertTrue(any(step.get("kind") == "walk" for step in steps))
 
     def test_campus_alternatives_preserve_waypoint_under_caracas_exclusion(self):
         options = plan_choices("6000", "9116", "2202", {"Caracas"}, classify_stop, campus_to=True)
@@ -127,6 +129,14 @@ class TrackingTest(unittest.TestCase):
             self.assertEqual(campus[0]["from"], "Calle 127")
             self.assertEqual(campus[-1]["to"], "Javeriana")
             self.assertEqual(campus[-1]["kind"], "walk")
+
+    def test_catalog_supports_all_original_codes_and_c25(self):
+        index = manifest()
+        self.assertGreater(len(index["routes"]), 1000)
+        for code in ("C25", "17-3", "B16", "B23", "K16", "K23", "K301", "K86", "M86"):
+            with self.subTest(code=code):
+                data = route_catalog(index, code)
+                self.assertTrue(route_map(code, data)[0]["stations"])
 
     @patch.dict("os.environ", {"TRANSIT_AUTH_MODE": "vercel", "VERCEL": "0",
                               "TRANSIT_BRIDGE_TOKEN": "local-test-only"})
@@ -142,6 +152,7 @@ class TrackingTest(unittest.TestCase):
                     ("/api/fleet?q=M86&view=route", "Bearer local-test-only", 200),
                     ("/api/fleet?view=map", "Bearer local-test-only", 200),
                     ("/api/fleet?q=K23&limit=99", "Bearer local-test-only", 400),
+                    ("/api/fleet?q=UNKNOWN-TEST", "Bearer local-test-only", 404),
                 ]:
                     with self.subTest(path=path, expected=expected):
                         conn = HTTPConnection(*server.server_address, timeout=5)

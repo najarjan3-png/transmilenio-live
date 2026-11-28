@@ -12,11 +12,14 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
+from unicodedata import normalize, combining
 
+from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2 as rt
 
 from api._network import plan_choices, network, station_index
-from api._tracking import catalog, distance, enrich, fresh, geometry, station, trip_key, updates_for
+from api._catalog import CatalogUnavailable, manifest, route_shard
+from api._tracking import distance, enrich, fresh, geometry, station, trip_key, updates_for
 
 BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
@@ -32,7 +35,10 @@ def read_feed(url):
         payload = response.read(MAX_BYTES + 1)
     if len(payload) > MAX_BYTES:
         raise ValueError("Feed too large")
-    feed = rt.FeedMessage.FromString(payload)
+    try:
+        feed = rt.FeedMessage.FromString(payload)
+    except DecodeError as exc:
+        raise ValueError("Invalid official feed payload") from exc
     if (not feed.IsInitialized() or not feed.header.HasField("timestamp")
             or feed.header.incrementality != rt.FeedHeader.FULL_DATASET
             or not fresh(feed.header.timestamp, time.time(), 300)):
@@ -88,9 +94,21 @@ DISPLAY_LABELS = {"K86": "Carrera 7 con calle 107A → Calle 26 → Portal El Do
 DISPLAY_SHAPES = {"K86": {"13027", "13179", "13821"}, "M86": {"13179", "13821"}}
 
 
-def route_ids(data, code):
+def route_catalog(index, code):
     names = DUAL_NAMES if code in DUAL_CODES else {code}
-    return {id for id, name in data["routes"].items() if name in names}
+    ids = [id for id, entry in index["routes"].items() if entry[0] in names]
+    if not ids:
+        return None
+    def load(id):
+        return route_shard(index["version"], index["files"][id])
+    if len(ids) == 1:
+        return load(ids[0])
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        parts = list(executor.map(load, ids))
+    result = {"source": parts[0]["source"], "feed": parts[0]["feed"]}
+    for key in ("routes", "patterns", "stops", "trips", "shapes"):
+        result[key] = {id: value for part in parts for id, value in part[key].items()}
+    return result
 
 
 def directional_calls(code, calls):
@@ -103,14 +121,12 @@ def directional_calls(code, calls):
         return turn, len(calls) - 1
 
 
-@lru_cache(maxsize=8)
-def route_map(code):
-    data = catalog()
+def route_map(code, data):
     shapes, stop_ids, windows = {}, set(), {}
     label = DISPLAY_LABELS.get(code)
-    for route in sorted(route_ids(data, code)):
+    for route in sorted(data["routes"]):
         for index, (shape, calls) in enumerate(data["patterns"][route]):
-            points = data["shapes"][shape]
+            points = data["shapes"].get(shape, [])
             if label:
                 bounds = directional_calls(code, calls)
                 path = geometry(route, index)
@@ -128,7 +144,7 @@ def route_map(code):
                     continue
             if len(points) > len(shapes.get(shape, [])):
                 shapes[shape] = points
-                stop_ids.update(id for _, id in calls)
+            stop_ids.update(id for _, id in calls)
     result = {"route": code, "static_source": data["source"],
               "stations": [station(data, id) for id in sorted(stop_ids)], "shapes": shapes}
     if label:
@@ -153,16 +169,13 @@ def mark_map_segment(item, windows, exclusive):
         item["map_final_stop_sequence"] = final_sequence
 
 
-def query(code, limit=20):
-    data = catalog()
-    routes = route_ids(data, code)
-    if not routes:
-        raise ValueError("Unsupported route")
+def query(code, limit, data, compact=False):
+    routes = data["routes"]
     with ThreadPoolExecutor(max_workers=2) as executor:
         positions = executor.submit(recent_feed, SOURCE)
         updates = executor.submit(optional_updates)
         feed, update_feed = positions.result(), updates.result()
-    map_data, windows = route_map(code)
+    map_data, windows = route_map(code, data) if code in DUAL_CODES or not compact else ({"route": code, "static_source": data["source"]}, {})
     now = time.time()
     found = reports(feed, routes, now)
     selected = found if code in DUAL_CODES else found[:limit]
@@ -172,6 +185,7 @@ def query(code, limit=20):
     vehicles = []
     for key, vehicle in selected:
         item = {"vehicle_id": key, "route_id": vehicle.trip.route_id,
+                "vehicle_label": vehicle.vehicle.label or None,
                 "latitude": vehicle.position.latitude, "longitude": vehicle.position.longitude,
                 "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now - vehicle.timestamp)),
                 "fresh": fresh(vehicle.timestamp, now), "stop_id": vehicle.stop_id or None,
@@ -187,7 +201,8 @@ def query(code, limit=20):
                 continue
         vehicles.append(item)
 
-    return {**map_data, "ok": True, "source": SOURCE, "catalog_date": "2026-11-27",
+    return {**map_data, "ok": True, "source": SOURCE, "catalog_date": data["source"].rsplit("/", 1)[-1].removeprefix("GTFS_").removesuffix(".zip"),
+            "status": "vehicles_reported" if vehicles else "no_vehicles_reported",
             "feed_timestamp": feed.header.timestamp,
             "trip_updates_timestamp": update_feed.header.timestamp if usable_updates else None,
             "refresh_seconds": REFRESH_SECONDS, "count": len(vehicles) if code in DUAL_CODES else len(found),
@@ -358,10 +373,34 @@ class handler(BaseHTTPRequestHandler):
         if params.get("view") == ["map"]:
             page = Path(__file__).resolve().parents[1] / "tracker.html"
             return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
+        try:
+            return self.route_request(params)
+        except CatalogUnavailable:
+            return self.reply(503, {"ok": False, "error": "catalog_unavailable"})
+
+    def route_request(self, params):
         code = params.get("q", [""])[0].strip().upper()
         view = params.get("view", [""])[0]
+        if view == "catalog":
+            index = manifest()
+            codes = defaultdict(set)
+            for code, name, _ in index["routes"].values():
+                if name:
+                    codes[code].add(name)
+                else:
+                    codes[code]
+            return self.reply(200, {"source": index["source"], "version": index["version"],
+                                    "routes": [{"code": code, "names": sorted(names)}
+                                               for code, names in sorted(codes.items())]})
         if view == "network":
-            return self.reply(200, {"stations": sorted(station_index().values(), key=lambda stop: stop["name"])})
+            search = params.get("search", [""])[0][:100]
+            def fold(value):
+                return "".join(c for c in normalize("NFD", value.casefold()) if not combining(c))
+            stations = sorted(station_index().values(), key=lambda stop: stop["name"])
+            if search:
+                text = fold(search)
+                stations = [stop for stop in stations if text in fold(stop["name"])][:50]
+            return self.reply(200, {"stations": stations})
         if view == "plan":
             origin = params.get("origin", [""])[0]
             destination = params.get("destination", [""])[0]
@@ -406,11 +445,14 @@ class handler(BaseHTTPRequestHandler):
                 return self.reply(200, integrated_map(params.get("view", [""])[0]))
             except (OSError, ValueError):
                 return self.reply(502, {"ok": False, "error": "official_feed_unavailable"})
-        supported = sorted(set(catalog()["routes"].values()) - {"MK86", "M86-K86"})
-        if code not in supported:
-            return self.reply(400, {"ok": False, "error": "unsupported_route", "supported": supported})
-        if params.get("view") == ["route"]:
-            return self.reply(200, route_map(code)[0])
+        if not code or len(code) > 80:
+            return self.reply(400, {"ok": False, "error": "invalid_route_query"})
+        index = manifest()
+        if not any(entry[0] == code for entry in index["routes"].values()):
+            return self.reply(404, {"ok": False, "error": "route_not_found", "route": code})
+        data = route_catalog(index, code)
+        if view == "route":
+            return self.reply(200, {**route_map(code, data)[0], "catalog_version": index["version"]})
         try:
             limit = int(params.get("limit", ["20"])[0])
             if not 1 <= limit <= 50:
@@ -418,10 +460,13 @@ class handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, {"ok": False, "error": "invalid_limit"})
         try:
-            result = query(code, limit)
-        except Exception:
+            result = query(code, limit, data, compact=view == "live")
+        except CatalogUnavailable:
+            raise
+        except (OSError, ValueError):
             return self.reply(502, {"ok": False, "error": "official_feed_unavailable"})
+        result["catalog_version"] = index["version"]
         if params.get("view") == ["live"]:
-            result.pop("stations")
-            result.pop("shapes")
+            result.pop("stations", None)
+            result.pop("shapes", None)
         return self.reply(200, result)

@@ -1,23 +1,24 @@
 """Static station-to-station planning for the bundled official GTFS network."""
-import base64
 from functools import lru_cache
-import gzip
 import heapq
-import json
-from math import ceil, hypot
-from pathlib import Path
+from math import ceil, floor, hypot
 from collections import defaultdict
 
 
-@lru_cache(maxsize=1)
+from api._catalog import manifest, static_network
+
+
 def network():
-    path = Path(__file__).resolve().parents[1] / "network.b64"
-    return json.loads(gzip.decompress(base64.b64decode(path.read_bytes())))
+    return static_network(manifest()["version"])
 
 
-@lru_cache(maxsize=1)
 def station_index():
-    return {group: {"id": group, "name": name} for name, _, _, group in network()["stops"].values()}
+    return indexed_stations(manifest()["version"])
+
+
+@lru_cache(maxsize=2)
+def indexed_stations(version):
+    return {group: {"id": group, "name": name} for name, _, _, group in static_network(version)["stops"].values()}
 
 
 def make_plan(origin, destination, via, closure, classify):
@@ -33,9 +34,13 @@ def make_plan(origin, destination, via, closure, classify):
     return legs
 
 
-@lru_cache(maxsize=5)
 def planning_graph(closure, classify, no_alight=frozenset()):
-    data = network()
+    return build_graph(manifest()["version"], closure, classify, no_alight)
+
+
+@lru_cache(maxsize=3)
+def build_graph(version, closure, classify, no_alight):
+    data = static_network(version)
     stop_rows = data["stops"]
     blocked = {id for id, (_, lat, lon, _) in stop_rows.items()
                if closure and classify(lat, lon) in closure}
@@ -65,19 +70,28 @@ def planning_graph(closure, classify, no_alight=frozenset()):
                     continue
                 target = stop_rows[next_stop][3]
                 graph[node].append((nodes[index + 1], 1, (code, name, group, target)))
-    # Nearby platforms with different GTFS parent IDs can be used as an
-    # outdoor interchange. Keep these links distinct from an in-station transfer.
-    for index, (origin, from_ids) in enumerate(platforms.items()):
-        start = [stop_rows[id][1:3] for id in set(from_ids)]
-        for destination, to_ids in list(platforms.items())[index + 1:]:
-            finish = [stop_rows[id][1:3] for id in set(to_ids)]
-            meters = round(min(hypot((a - c) * 111195, (b - d) * 110830)
-                               for a, b in start for c, d in finish))
-            if meters > 240:
-                continue
-            cost = 5 + ceil(meters / 30)
-            graph[(origin,)].append(((destination,), cost, ("walk", origin, destination, meters)))
-            graph[(destination,)].append(((origin,), cost, ("walk", destination, origin, meters)))
+    # Index platforms in 240 m cells to keep the full zonal network practical.
+    cells = defaultdict(list)
+    links = {}
+    for group, ids in platforms.items():
+        for id in set(ids):
+            _, lat, lon, _ = stop_rows[id]
+            y, x = lat * 111195, lon * 110830
+            row, col = floor(y / 240), floor(x / 240)
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    for other, oy, ox in cells.get((row + dy, col + dx), ()):
+                        if other == group:
+                            continue
+                        meters = round(hypot(y - oy, x - ox))
+                        if meters <= 240:
+                            key = tuple(sorted((group, other)))
+                            links[key] = min(links.get(key, 240), meters)
+            cells[row, col].append((group, y, x))
+    for (origin, destination), meters in links.items():
+        cost = 5 + ceil(meters / 30)
+        graph[(origin,)].append(((destination,), cost, ("walk", origin, destination, meters)))
+        graph[(destination,)].append(((origin,), cost, ("walk", destination, origin, meters)))
     return graph
 
 
@@ -119,7 +133,7 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
                 initial_codes = list(dict.fromkeys(step["route"] for step in base[index] if "route" in step))
                 pending = [frozenset({code}) for code in initial_codes]
                 examined = set()
-                while pending and len(examined) < 10:
+                while pending and len(examined) < 6:
                     banned = pending.pop(0)
                     if banned in examined:
                         continue
@@ -148,13 +162,13 @@ def plan_choices(origin, destination, via, exclusions, classify, campus_from=Fal
 
 def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
     banned = {avoid_route} if isinstance(avoid_route, str) else avoid_route
-    start = ((origin,), 0 if initial_graph is not None else 2)
+    start = ((origin,), 0 if initial_graph is not None else 2, False)
     goal = (destination,)
     queue, best, parents = [(0, start)], {start: 0}, {}
     finish = None
     while queue:
         cost, state = heapq.heappop(queue)
-        node, phase = state
+        node, phase, walked = state
         if node == goal:
             finish = state
             break
@@ -164,12 +178,15 @@ def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
         for target, weight, ride in edges:
             if ride and ride[0] in banned:
                 continue
+            if ride and ride[0] == "walk" and walked:
+                continue
+            next_walked = (ride[0] == "walk") if ride else walked
             next_phase = phase
             if phase == 0 and ride and ride[0] != "walk":
                 next_phase = 1
             elif phase == 1 and len(node) == 3 and len(target) == 1:
                 next_phase = 2
-            target_state = (target, next_phase)
+            target_state = (target, next_phase, next_walked)
             total = cost + weight
             if total >= best.get(target_state, float("inf")):
                 continue
@@ -181,7 +198,7 @@ def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
     steps = []
     state = finish
     while state != start:
-        node, _ = state
+        node, _, _ = state
         state, ride = parents[state]
         steps.append((node, ride))
     rides = []

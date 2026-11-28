@@ -93,6 +93,9 @@
     <div class="toolbar">
       <label for="route">Ruta</label>
       <select id="route"><option value="CORREDORES">Mapa integrado</option><option selected>B16</option><option>K16</option><option>K23</option><option>B23</option><option>K86</option><option>M86</option><option>K301</option><option>17-3</option></select>
+      <label for="route-search">Buscar otra ruta</label>
+      <input id="route-search" list="official-routes" placeholder="Ej. C25" autocomplete="off">
+      <datalist id="official-routes"></datalist>
       <label for="station">Llegadas a</label>
       <select id="station"></select>
     </div>
@@ -217,8 +220,37 @@
   let focused = false, checkedAt;
   let requestedStop = new URLSearchParams(location.search).get('stop');
   let boardRoute, currentData, gpsWindow = new Map();
-  const initialRoute = new URLSearchParams(location.search).get('q');
-  if ([...route.options].some(option => option.value === initialRoute)) route.value = initialRoute;
+  const initialRoute = new URLSearchParams(location.search).get('q')?.trim().toUpperCase();
+  const routeSearch = document.querySelector('#route-search');
+  function selectCode(code) {
+    if (![...route.options].some(option => option.value === code))
+      html(route, 'option', code).value = code;
+    route.value = code;
+  }
+  if (initialRoute) selectCode(initialRoute);
+  let catalogPromise;
+  function loadCatalog() {
+    catalogPromise ||= getFleet({view: 'catalog'}, AbortSignal.timeout(12000)).then(data => {
+      const suggestions = document.querySelector('#official-routes');
+      for (const entry of data.routes) {
+        const item = html(suggestions, 'option', '');
+        item.value = entry.code;
+        item.label = entry.names.join(' / ');
+      }
+    }).catch(() => { catalogPromise = null; });
+  }
+  routeSearch.addEventListener('focus', loadCatalog);
+  function openSearchedRoute() {
+    const code = routeSearch.value.trim().toUpperCase();
+    if (!code || code === route.value) return;
+    selectCode(code);
+    requestedStop = null;
+    changeRoute();
+  }
+  routeSearch.addEventListener('change', openSearchedRoute);
+  routeSearch.addEventListener('keydown', event => {
+    if (event.key === 'Enter') openSearchedRoute();
+  });
   const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
   const ns = 'http://www.w3.org/2000/svg';
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -612,7 +644,10 @@
 
   async function getFleet(params, signal) {
     const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal});
-    if (!response.ok) throw new Error('Feed unavailable');
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || 'feed_unavailable');
+    }
     return response.json();
   }
 
@@ -857,6 +892,10 @@
       const liveRequest = getFleet({q: code, limit: '50', view: 'live'}, request.signal);
       const lineRequest = line ? getFleet({q: line, view: 'line'}, request.signal).catch(() => null) : null;
       const [live, details] = await Promise.all([liveRequest, lineRequest]);
+      if (live.catalog_version && live.catalog_version !== staticRoute.catalog_version) {
+        staticRoute = await getFleet({q: code, view: 'route'}, request.signal);
+        boardRoute = null;
+      }
       if (details) {
         const byVehicle = new Map(details.vehicles.map(bus => [bus.vehicle_id, bus]));
         for (const bus of live.vehicles) {
@@ -871,10 +910,12 @@
         track(live);
         render({...live, ...staticRoute, stations: details?.stations || staticRoute.stations});
       }
-    } catch {
+    } catch (error) {
       if (!request.signal.aborted) {
         if (staticRoute?.route === code) render({...staticRoute, vehicles: []});
-        status.textContent = 'Datos en vivo no disponibles. Reintentando.';
+        status.textContent = error.message === 'route_not_found' ? 'La ruta no existe en el catálogo oficial.' :
+          error.message === 'catalog_unavailable' ? 'Catálogo oficial temporalmente no disponible.' :
+          'Datos en vivo no disponibles. Reintentando.';
       }
     } finally {
       if (!request.signal.aborted) {

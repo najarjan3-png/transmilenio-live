@@ -51,3 +51,20 @@ Los ejes del mapa provienen de los [Trazados Troncales de TransMilenio](https://
 publicados por TransMilenio S.A. bajo CC BY 4.0.
 
 La Av. 68 muestra tramos viales de referencia de OpenStreetMap (© sus colaboradores, ODbL). Se dibujan como una capa de contexto y se excluyen del planificador y del filtro GPS.
+
+## Full route catalog
+
+The protected API reads the manifest and route shards published to the
+`official-gtfs-data` branch. The scheduled GitHub Actions workflow checks the
+official archive every four hours and publishes changes atomically. The map
+loads route options through `/api/fleet?view=catalog`. The Vercel function
+does not download or unpack the source GTFS archive on requests.
+
+From an authorized ChatGPT Vercel connection, call `view=network&search=NAME`
+to resolve station IDs and `view=plan&origin=ID&destination=ID` for alternatives.
+For GPS and ETA use `q=CODE&view=live`. See the API contract in
+`docs/assistant-openapi.yaml`. Protected requests use the existing Vercel
+authentication. A route can exist with zero currently reported vehicles.
+
+Set `TRANSIT_CATALOG_DIRECTORY` in local tests to use generated files from
+`python scripts/build-official-catalog.py --zip GTFS_YYYYMMDD.zip --output DIR`.

@@ -1,85 +1,42 @@
 openapi: 3.1.0
 info:
-  title: TransMilenio Live Assistant Bridge
-  version: 1.0.0
-  description: Protected lookup of vehicles in the Croma Labs TransMilenio Live feed.
+  title: TransMilenio Live · Official GTFS
+  version: 2.0.0
+  description: Read-only Bogotá transit data. The Vercel production endpoint uses deployment authentication. Access it with an authorized Vercel connection. A self-hosted instance can use TRANSIT_BRIDGE_TOKEN.
 servers:
-  - url: https://transmilenio-live-rho.vercel.app
+  - url: https://transmilenio-official-api.vercel.app
 paths:
-  /api/assistant/fleet:
+  /api/fleet:
     get:
-      operationId: findTransMilenioVehicles
-      summary: Find vehicles by plate, vehicle label, route, or last reported stop
-      security:
-        - bearerAuth: []
+      operationId: queryOfficialTransMilenio
+      summary: Look up routes, positions, stations, or trip plans
+      description: Use catalog to discover codes, network with search to find station IDs, plan for an itinerary, route for static stops and shapes, or live for compact GPS and arrivals. A plan is derived from published GTFS and proximity transfers. Confirm current service and pedestrian access separately.
       parameters:
-        - name: q
-          in: query
-          required: true
-          description: Plate, vehicle label, route code/name, or station/stop text.
-          schema:
-            type: string
-            maxLength: 80
-        - name: limit
-          in: query
-          required: false
-          description: Maximum number of matches to return (1–50).
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 50
-            default: 20
+        - {name: view, in: query, schema: {type: string, enum: [catalog, network, plan, route, live, bus]}}
+        - {name: q, in: query, schema: {type: string, maxLength: 80}, description: Official route code such as C25 or K86.}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50}}
+        - {name: search, in: query, schema: {type: string}, description: Station-name search for the network view.}
+        - {name: origin, in: query, schema: {type: string}}
+        - {name: destination, in: query, schema: {type: string}}
+        - {name: via, in: query, schema: {type: string}}
+        - {name: via2, in: query, schema: {type: string}}
+        - {name: id, in: query, schema: {type: string}, description: Vehicle ID for the bus view.}
+        - {name: closure, in: query, schema: {type: string}, description: Simulated corridor closure.}
+        - {name: return, in: query, schema: {type: string, enum: ['1']}}
+        - {name: avoid, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: avoid_first, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: avoid_return, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: no_alight, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: no_alight_return, in: query, style: form, explode: true, schema: {type: array, items: {type: string}}}
       responses:
-        "200":
-          description: Matching vehicles and their last reported positions.
+        '200':
+          description: Successful lookup. Live status no_vehicles_reported means a known route with zero applicable positions in the current feed.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                  query:
-                    type: string
-                  asOf:
-                    type: string
-                    nullable: true
-                  fleetTotal:
-                    type: integer
-                  count:
-                    type: integer
-                  returned:
-                    type: integer
-                  matches:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        id: { type: string }
-                        plate: { type: string, nullable: true }
-                        label: { type: string, nullable: true }
-                        routeId: { type: string, nullable: true }
-                        routeCode: { type: string, nullable: true }
-                        routeName: { type: string, nullable: true }
-                        system: { type: string, nullable: true }
-                        lastReportedStop: { type: string, nullable: true }
-                        stopStatus: { type: string, nullable: true }
-                        latitude: { type: number }
-                        longitude: { type: number }
-                        reportedAt: { type: string, nullable: true }
-                        reportAgeSeconds: { type: integer, nullable: true }
-                  note:
-                    type: string
-        "400":
-          description: Missing or invalid query.
-        "401":
-          description: Missing or invalid bearer token.
-        "502":
-          description: Upstream Croma API error.
-        "503":
-          description: Bridge token is not configured on the server.
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
+              schema: {type: object, additionalProperties: true}
+        '400': {description: Invalid query or itinerary.}
+        '401': {description: Missing or invalid authentication.}
+        '404': {description: Unknown route or unavailable vehicle ID.}
+        '502': {description: Official GPS feed unavailable.}
+        '503': {description: Catalog or protected bridge unavailable.}
+

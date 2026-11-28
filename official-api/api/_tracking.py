@@ -1,17 +1,16 @@
 """Match official GTFS-RT reports to the isolated GTFS static catalog."""
-import base64
 from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-import gzip
 from hashlib import sha256
 import json
 import math
 from statistics import median
-from pathlib import Path
 from threading import Lock
 
 from google.transit import gtfs_realtime_pb2 as rt
+
+from api._catalog import manifest, route_shard
 
 BOGOTA = timezone(timedelta(hours=-5))
 FRESH_SECONDS = 120
@@ -19,10 +18,9 @@ _observations = {}
 _observations_lock = Lock()
 
 
-@lru_cache(maxsize=1)
-def catalog():
-    path = Path(__file__).resolve().parents[1] / "catalog.b64"
-    return json.loads(gzip.decompress(base64.b64decode(path.read_bytes())))
+def geometry(route_id, pattern_index):
+    data = manifest()
+    return geometry_for(data["version"], data["files"][route_id], route_id, pattern_index)
 
 
 def fresh(timestamp, now, max_age=FRESH_SECONDS):
@@ -53,8 +51,8 @@ def coordinates(stop):
 
 
 @lru_cache(maxsize=128)
-def geometry(route_id, pattern_index):
-    data = catalog()
+def geometry_for(version, file, route_id, pattern_index):
+    data = route_shard(version, file)
     shape_id, calls = data["patterns"][route_id][pattern_index]
     points = data["shapes"].get(shape_id, [])
     cumulative = [0.0]
@@ -198,9 +196,14 @@ def service_seconds(value):
     return hours * 3600 + minutes * 60 + seconds
 
 
-@lru_cache(maxsize=128)
 def running_times(route, pattern_index):
-    rows = [row[3] for row in catalog()["trips"].values() if row[:2] == [route, pattern_index]]
+    data = manifest()
+    return running_times_for(data["version"], data["files"][route], route, pattern_index)
+
+
+@lru_cache(maxsize=128)
+def running_times_for(version, file, route, pattern_index):
+    rows = [row[3] for row in route_shard(version, file)["trips"].values() if row[:2] == [route, pattern_index]]
     durations = []
     for row in rows:
         try:
