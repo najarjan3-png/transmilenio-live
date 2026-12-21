@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "TransmiChat público",
-    "version": "1.0.0",
-    "description": "Datos públicos oficiales de TransMilenio y SITP. Solo lectura. No incluye información personal. Las posiciones y las llegadas deben verificarse por antigüedad; el planificador es estático."
+    "version": "2.0.0",
+    "description": "Datos de transporte público de Bogotá. GET sin credenciales. Descartar GPS de más de 90 s y llegadas si ahora >= valid_until o arrival_at. Tiempos Unix en segundos. No enviar información personal."
   },
   "servers": [
     {
@@ -19,9 +19,23 @@
           {
             "name": "view",
             "in": "query",
-            "description": "Vista: live, route, catalog, network, plan, bus, line. Para consultas de corredores use q=CORREDORES.",
+            "description": "live GPS, route trazado, line detalle, network estaciones, plan conexiones estáticas, compare tiempos de ida, stats conteos únicos, airport paradas de El Dorado. Para el mapa integrado usar q=CORREDORES.",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "live",
+                "route",
+                "catalog",
+                "network",
+                "plan",
+                "compare",
+                "bus",
+                "line",
+                "stats",
+                "airport",
+                "map",
+                "spec"
+              ]
             }
           },
           {
@@ -37,7 +51,9 @@
             "in": "query",
             "description": "Máximo 50 vehículos",
             "schema": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
             }
           },
           {
@@ -168,6 +184,70 @@
             },
             "style": "form",
             "explode": true
+          },
+          {
+            "name": "stop",
+            "description": "ID de parada para compact=1",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "compact",
+            "description": "Reduce próximas paradas a tres o al ID indicado",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ]
+            },
+            "in": "query"
+          },
+          {
+            "name": "walk_mps",
+            "description": "Ritmo peatonal supuesto en m/s",
+            "schema": {
+              "type": "number",
+              "minimum": 0.4,
+              "maximum": 2,
+              "default": 1.2
+            },
+            "in": "query"
+          },
+          {
+            "name": "access_s",
+            "description": "Caminata inicial en segundos",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600,
+              "default": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "egress_s",
+            "description": "Caminata final en segundos",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600,
+              "default": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "transfer_s",
+            "description": "Margen por transbordo en segundos",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600,
+              "default": 120
+            },
+            "in": "query"
           }
         ],
         "responses": {
@@ -179,22 +259,31 @@
                   "type": "object",
                   "additionalProperties": true
                 }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
           "400": {
-            "description": "Consulta inválida"
+            "description": "invalid_route_query, invalid_limit, invalid_bus_query o invalid_itinerary"
           },
           "404": {
-            "description": "Ruta o móvil no disponible"
+            "description": "route_not_found o bus_unavailable"
           },
           "502": {
-            "description": "Feed oficial no disponible"
+            "description": "official_feed_unavailable"
           },
           "503": {
-            "description": "Catálogo no disponible"
+            "description": "catalog_unavailable"
+          },
+          "429": {
+            "description": "Demasiadas consultas de planificación. Reintentar después."
           }
-        }
+        },
+        "description": "En live, status=no_vehicles_reported identifica una ruta sin móviles reportados. En compare, option parte de 0 para legs y continúa con alternatives. Si total_seconds es nulo, faltan datos. recommended solo compara opciones completas. En stats los conteos incluyen GPS vencidos salvo en fresh_grid y fresh_by_corridor. commercial_service nulo significa desconocido. En airport las llegadas son estimaciones por parada. Los cierres del planificador son simulaciones."
       }
     }
   }

@@ -13,7 +13,7 @@ from google.transit import gtfs_realtime_pb2 as rt
 from api._catalog import manifest, route_shard
 
 BOGOTA = timezone(timedelta(hours=-5))
-FRESH_SECONDS = 120
+FRESH_SECONDS = 90
 _observations = {}
 _observations_lock = Lock()
 
@@ -186,7 +186,7 @@ def arrival(vehicle, update, call, call_index, now, data):
 
 
 def future_arrival(timestamp, now, source, observed_at):
-    if 0 <= timestamp - now <= 1800:
+    if 0 < timestamp - now <= 1800 and fresh(observed_at, now):
         return {"arrival_at": timestamp, "seconds": math.ceil(timestamp - now),
                 "source": source, "reported_at": observed_at}
 
@@ -226,8 +226,8 @@ def planned_arrival(route, pattern_index, call_index, index, progress, cumulativ
         if end > start:
             remaining[0] *= max(0, min(1, (end - progress) / (end - start)))
     seconds = math.ceil(sum(remaining))
-    if seconds > 0:
-        return {"arrival_at": math.ceil(now) + seconds, "seconds": seconds,
+    if reported_at + seconds > now and fresh(reported_at, now):
+        return {"arrival_at": reported_at + seconds, "seconds": math.ceil(reported_at + seconds - now),
                 "source": "scheduled_running_time", "reported_at": reported_at}
 
 
@@ -276,6 +276,22 @@ def enrich(item, vehicle, update, now, data):
             item["direction"] = {"bearing_deg": bearing, "source": "gtfs_shape_toward_station"}
         _, cumulative, indices = geometry(route, pattern_index)
     motion = observe(vehicle, route, pattern_index, call_index, projection, now)
+    with _observations_lock:
+        history = _observations.get(key, ())
+    speeds = []
+    if history and history[-1][0] == vehicle.timestamp:
+        for a,b in zip(history, history[1:]):
+            detail = movement(a,b)
+            if detail:
+                speeds.append(detail[0])
+            else:
+                speeds.clear()
+        for sample in reversed(history[:-1]):
+            if distance(sample[3], position) > 12:
+                break
+            item["stationary_seconds"] = vehicle.timestamp - sample[0]
+    if update and update.HasField("delay"):
+        item["official_delay_seconds"] = update.delay
     if motion and not stopped:
         item["observed_speed_kmh"] = round(motion[0] * 3.6)
     if motion and (item["direction"] is None or item["direction"]["source"] != "vehicle_report"):
@@ -297,6 +313,15 @@ def enrich(item, vehicle, update, now, data):
         if not stop["arrival"] and not blocked and projection:
             stop["arrival"] = planned_arrival(route, pattern_index, call_index, index, progress,
                                               cumulative, indices, now, vehicle.timestamp)
+        eta = stop["arrival"]
+        if eta:
+            eta["valid_until"] = min(eta["arrival_at"], vehicle.timestamp + 90, eta["reported_at"] + 90)
+            eta["confidence"] = "medium" if eta["source"] == "official_trip_update" else "low"
+            if eta["source"] == "recent_gps_progress" and len(speeds) >= 3:
+                bounds = [round(vehicle.timestamp + meters / v) for v in (max(speeds), min(speeds))]
+                if bounds[0] > now:
+                    eta.update(range_at=bounds, range_method="observed_speed_envelope",
+                               samples=len(speeds), confidence="medium")
         item["upcoming_stations"].append(stop)
     return item
 
@@ -311,18 +336,23 @@ def observe(vehicle, route, pattern_index, call_index, projection, now):
     with _observations_lock:
         for expired in [k for k, pair in _observations.items() if not fresh(pair[-1][0], now)]:
             del _observations[expired]
-        pair = _observations.get(key, ())
+        pair = tuple(a for a in _observations.get(key, ()) if fresh(a[0], now))
+        if pair and pair[-1][1][:2] != current[1][:2]:
+            pair = ()
         if not pair or current[0] > pair[-1][0]:
-            sample = (*pair[-1:], current)
-            if len(_observations) < 500:
+            sample = (*pair[-5:], current)
+            if key in _observations or len(_observations) < 500:
                 _observations[key] = sample
         elif current[0] == pair[-1][0]:
             sample = pair
         else:
             return None
-    if len(sample) != 2:
+    if len(sample) < 2:
         return None
-    previous, current = sample
+    return movement(*sample[-2:])
+
+
+def movement(previous, current):
     elapsed = current[0] - previous[0]
     delta = current[2] - previous[2]
     if (previous[1][:2] != current[1][:2] or previous[1][2] > current[1][2]

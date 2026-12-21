@@ -21,7 +21,7 @@ def report(timestamp=100, latitude=4.65):
     vehicle.trip.start_date = "20261127"
     vehicle.trip.start_time = "15:00:00"
     vehicle.vehicle.id = "test-bus"
-    vehicle.current_stop_sequence = 16
+    vehicle.current_stop_sequence = 15
     vehicle.stop_id = "61850"
     vehicle.timestamp = timestamp
     vehicle.position.latitude = latitude

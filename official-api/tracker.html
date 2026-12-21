@@ -2,6 +2,7 @@
 <html lang="es">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#091721"><link rel="icon" href="/icon.svg">
 <title>TransmiChat · Bogotá · GTFS oficial</title>
 <style>
   :root {
@@ -83,53 +84,123 @@
   .corridor-ten { stroke: #58e8da; stroke-width: 4; opacity: 1; }
   footer { margin-top: .7rem; font-size: .88rem; }
   @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } #detail { max-height: 310px; } }
+  :root {background:#091721;--panel:#102433;--border:#234153;--muted:#b1c8d6;--stop:#56ebbc;--route:#54beec}
+  body {max-width:1390px;padding:clamp(12px,2vw,30px)}
+  h1 {display:flex;align-items:center;gap:.55rem;font-size:1.65rem}
+  h1:before {content:"";width:38px;height:38px;border-radius:12px;background:url('/icon.svg') center/cover}
+  header small {color:var(--muted);font-weight:500;font-size:.9rem;letter-spacing:0}
+  #refresh,#arm,#plan-form button[type=submit],#load-stats,#load-airport {background:#58e6b9;color:#032d27;border:none;font-weight:700}
+  nav,.scroller {display:flex;gap:.4rem;overflow-x:auto;padding-bottom:.65rem}
+  nav button {flex:none;white-space:nowrap;background:transparent;border-color:var(--border);font-size:.94rem}
+  nav button[aria-expanded=true] {border-color:var(--stop);color:var(--stop)}
+  .drawer,#planner {margin:0 0 .8rem;background:var(--panel)}
+  .drawer h2 {margin-bottom:.6rem}
+  .panel {border-radius:16px;min-width:0}
+  button,input,select {max-width:100%;min-width:0;min-height:44px;background:#162f40;border-color:#365469}
+  input[type=checkbox] {min-height:0;accent-color:#22bc91}
+  #map {background:radial-gradient(ellipse at center,#1b3444,#081622);max-height:70vh}
+  #status {font-size:.9rem;margin:0;color:var(--stop)}
+  #corridor-legend {font-size:.8rem}
+  #toast:empty,#traffic:empty,#arrivals:empty {display:none}
+  #toast {color:var(--stop)}
+  .stack {display:grid;gap:8px;margin:12px 0;grid-template-columns:repeat(auto-fill,minmax(min(100%,238px),1fr))}
+  .cell {padding:.8rem;border:1px solid var(--border);border-radius:12px}
+  .cell p {margin:.3rem 0}
+  meter {width:100%;height:18px;accent-color:var(--stop)}
+  #stars button {margin:.3rem}
+  summary {cursor:pointer}
+  .text .layout {display:block}
+  .text .map-panel {display:none}
+  :root.light {color-scheme:light;background:#f2f7fa;--panel:#fff;--border:#d2dfe6;--stop:#007456;--muted:#455e6c;color:#102433}
+  .light :is(button,select,input,#arrivals li) {background:#edf4f8;border-color:#c2d6df;color:#162f40}
+  .light #corridor-legend {padding:.5rem;background:#102433;border-radius:.6rem}
+  @media(max-width:760px){
+    header {gap:.4rem} h1 {font-size:1.2rem} header small {display:none}
+    #refresh {font-size:.85rem;padding:.45rem} .panel {padding:.7rem}
+    .toolbar {display:grid;grid-template-columns:minmax(0,1fr);gap:.35rem}
+    .toolbar select,.toolbar input:not([type=checkbox]) {width:100%}
+    .toolbar label {font-size:.85rem} .plan-row {grid-template-columns:1fr}
+    #corridor-legend {display:none}
+    #route-search {min-height:40px} .map-tools {font-size:.8rem}
+    #map {max-height:55vh} .layout {gap:.6rem}
+  }
+  @media(max-width:760px){
+    nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}
+    nav button {font-size:.82rem;padding:.25rem;white-space:normal}
+    .toolbar:first-child {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .toolbar:first-child label[for=route-search] {grid-area:1/2}
+    .toolbar:first-child :is(#station,label[for=station]) {grid-column:1/-1}
+    #arrivals ul {flex-wrap:nowrap;overflow:auto;scroll-snap-type:x mandatory}
+    #arrivals li {flex:0 0 83%;font-size:.85rem;margin:.1rem 0;scroll-snap-align:start}
+    #traffic,#status {font-size:.8rem}
+    .map-tools span {font-size:.73rem}
+    #corridor-tools {grid-template-columns:repeat(2,minmax(0,1fr))}
+    #corridor-tools label[for=line-filter] {grid-area:1/2}
+    #corridor-tools label:has(#flow),#corridor-note {grid-column:1/-1}
+    #corridor-tools label:has(#flow) {display:flex;align-items:center;gap:.4rem}
+    #corridor-tools input {width:auto}
+  }
 </style>
 <main>
   <header>
-    <div><h1>TransmiChat · Bogotá</h1><p id="route-label"></p></div>
-    <button id="refresh" type="button">Actualizar ahora</button>
+    <div><h1>TransmiChat <small>Bogotá · 2.0</small></h1><p id="route-label"></p></div>
+    <button id="refresh" type="button">Actualizar</button>
   </header>
-  <section class="panel" aria-label="Llegadas por paradero">
-    <div class="toolbar">
-      <label for="route">Ruta</label>
-      <select id="route"><option value="CORREDORES">Mapa integrado</option></select>
-      <label for="route-search">Buscar otra ruta</label>
-      <input id="route-search" list="official-routes" placeholder="Ej. C25" autocomplete="off">
-      <datalist id="official-routes"></datalist>
-      <label for="station">Llegadas a</label>
-      <select id="station"></select>
-    </div>
-    <div id="corridor-tools" class="toolbar" hidden>
-      <label for="corridor">Corredor</label>
-      <select id="corridor"><option value="">Todos</option></select>
-      <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
-      <span id="corridor-legend"></span><p id="corridor-note" hidden></p>
-    </div>
-
-
-
-
-
-
-
-
-
-
-    <div id="arrivals" aria-label="Próximos buses por paradero"></div>
-
-    <p id="traffic"></p>
-    <p id="status">Consultando posiciones oficiales…</p>
-  </section>
-  <details class="panel" id="planner">
-    <summary>Planear viaje y simular cierres</summary>
+<nav aria-label="Herramientas">
+  <button data-show="planner">Comparar viajes</button>
+  <button data-show="airport">El Dorado</button>
+  <button data-show="numbers">Flota</button>
+  <button data-show="alerts">Alertas</button>
+  <button data-show="saved">Favoritos</button>
+  <button data-show="settings">Ajustes</button>
+</nav>
+<section id="settings" class="panel drawer" hidden>
+  <h2>Consumo y pantalla</h2>
+  <div class="toolbar">
+    <label>Actualización <select id="mode"><option value="30">Cada 30 s</option><option value="60">Ahorro · 60 s</option><option value="0">Manual</option></select></label>
+    <label><input id="text-mode" type="checkbox"> Solo texto</label>
+    <label><input id="light" type="checkbox"> Tema claro</label>
+    <button id="save-settings">Guardar en el dispositivo</button>
+  </div>
+  <p>En ahorro, elige una ruta para limitar las llegadas al paradero seleccionado. En manual usa Actualizar.</p>
+</section>
+<section id="airport" class="panel drawer" hidden>
+  <h2>Conexiones con El Dorado</h2>
+  <p>Servicios con parada en el aeropuerto según el GTFS. Los reportes por ruta incluyen ambos sentidos. Solo las llegadas con parada identificada indican aproximación.</p>
+  <button id="load-airport">Consultar servicios</button>
+  <div id="flights"></div>
+</section>
+<section id="numbers" class="panel drawer" hidden>
+  <h2>Flota de Bogotá</h2>
+  <button id="load-stats">Consultar reporte</button>
+  <div id="stats"></div>
+</section>
+<section id="alerts" class="panel drawer" hidden>
+  <h2>Aviso de llegada</h2>
+  <p>Elige abajo la ruta y el paradero. Mantén la pantalla abierta. La consulta se pausa al ocultar la pestaña. No hay avisos con la aplicación cerrada.</p>
+  <div class="toolbar">
+    <select id="toward" aria-label="Sentido"></select>
+    <select id="mobile" aria-label="Vehículo"></select>
+    <select id="threshold" aria-label="Anticipación"><option value="10">10 minutos</option><option value="5">5 minutos</option><option value="2">2 minutos</option><option value="0">A menos de 300 m</option></select>
+    <button id="arm">Activar aviso</button><button id="disarm">Cancelar</button>
+  </div>
+  <p id="alarm-state" role="status">Sin aviso activo.</p>
+</section>
+<section id="saved" class="panel drawer" hidden>
+  <h2>En este dispositivo</h2>
+  <p>Solo se guarda lo que elijas, en este navegador. Quien use el mismo perfil puede verlo. Al consultar se envían los códigos necesarios a la API.</p>
+  <button id="star">Guardar ruta y parada actuales</button>
+  <button id="forget">Borrar favoritos y preferencias</button>
+  <div id="stars"></div>
+</section>
+<p id="toast" role="status"></p>
+  <details class="panel" id="planner" hidden>
+    <summary>Comparar viajes y simular cierres</summary>
     <form id="plan-form">
       <div class="plan-row">
         <label>Desde <input id="origin" list="network-stations" placeholder="Dónde estás" required></label>
         <label>Hasta <input id="destination" list="network-stations" placeholder="Adónde vas" required></label>
       </div>
-
-
-
 
       <div class="plan-row">
         <label>Vía (opcional) <input id="via" list="network-stations" placeholder="Estación de conexión"></label>
@@ -150,19 +221,57 @@
       <div class="plan-row">
         <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
 
-
       </div>
+      <details class="plan-extra"><summary>Caminata y transbordos</summary>
+        <div class="plan-row">
+          <label>Minutos a pie al salir<input type="number" id="access" min="0" max="60" value="0"></label>
+          <label>Minutos a pie al llegar<input type="number" id="egress" min="0" max="60" value="0"></label>
+          <label>Margen por transbordo (min)<input type="number" id="buffer" min="0" max="60" value="2"></label>
+          <label>Ritmo al caminar<select id="walk"><option value="1.2">Normal · 1,2 m/s</option><option value=".7">Pausado · 0,7 m/s</option><option value="1.5">Rápido · 1,5 m/s</option></select></label>
+        </div>
+      </details>
       <div class="plan-actions">
+        <button type="button" id="save-plan">Guardar destino y preferencias locales</button>
         <label><input type="checkbox" id="round-trip"> Calcular regreso</label>
         <button type="submit">Buscar ruta</button>
       </div>
     </form>
     <div id="plan-result" aria-live="polite"></div>
   </details>
+
+  <section class="panel" aria-label="Llegadas por paradero">
+    <div class="toolbar">
+      <label for="route">Ruta</label>
+      <select id="route"><option value="CORREDORES">Mapa integrado</option></select>
+      <label for="route-search">Buscar otra ruta</label>
+      <input id="route-search" list="official-routes" placeholder="Ej. C25" autocomplete="off">
+      <datalist id="official-routes"></datalist>
+      <label for="station">Llegadas a</label>
+      <select id="station"></select>
+    </div>
+    <div id="corridor-tools" class="toolbar" hidden>
+      <label for="corridor">Corredor</label>
+      <select id="corridor"><option value="">Todos</option></select>
+      <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
+      <label><input type="checkbox" id="flow"> Circulación inferida</label><span id="corridor-legend"></span><p id="corridor-note" hidden></p>
+    </div>
+
+    <div id="arrivals" aria-label="Próximos buses por paradero"></div>
+
+    <p id="traffic"></p>
+    <p id="status">Consultando posiciones oficiales…</p>
+  </section>
+  <details class="panel" style="margin-top:.75rem">
+    <summary>Comparar próximas llegadas</summary>
+    <p>Añade hasta tres combinaciones de ruta y paradero desde los selectores. Se borran al cerrar la página.</p>
+    <button id="pin">Añadir selección</button>
+    <button id="check-list" disabled>Comparar ahora</button>
+    <div id="shortlist"></div><div id="board" role="status"></div>
+  </details>
   <div class="layout">
     <div class="panel map-panel">
       <div class="map-tools">
-        <span>● Buses rojos · paradero elegido en verde · norte arriba</span>
+        <span>Troncal rojo · zonal azul · dual violeta · alimentador amarillo · norte arriba</span>
         <button id="focus" aria-pressed="false">Centrar paradero</button>
       </div>
       <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
@@ -170,10 +279,6 @@
     <section class="panel" aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
   </div>
   <footer><p>Av. 68: geometría vial parcial © colaboradores de OpenStreetMap.</p><p>Los marcadores se mueven cuando llega un GPS nuevo. Los tiempos de llegada son estimaciones.</p></footer>
-
-
-
-
 
 </main>
 <script>
@@ -215,7 +320,6 @@
 
   const refreshButton = document.querySelector('#refresh');
   const focusButton = document.querySelector('#focus');
-
 
   let focused = false, checkedAt;
   let requestedStop = new URLSearchParams(location.search).get('stop');
@@ -286,17 +390,14 @@
   }
 
   function showArrival(node, arrival) {
-    if (arrival.source === 'scheduled_running_time') {
-      node.textContent = '~' + Math.max(1, Math.round(arrival.seconds / 60)) +
-        ' min · ' + sourceLabel(arrival.source);
-      return;
-    }
-    countdown(node, arrival.arrival_at, sourceLabel(arrival.source));
+    node.dataset.valid = arrival.valid_until || (arrival.reported_at+90);
+    const range = arrival.range_at ? ' · rango observado ' + arrival.range_at.map(t=>clock.format(t*1000)).join(' – ') : '';
+    countdown(node, arrival.arrival_at, sourceLabel(arrival.source) + (arrival.confidence==='medium'?' · confianza media':' · confianza baja') + range);
   }
 
   function tick(node) {
     const seconds = Number(node.dataset.arrivalAt) - Date.now() / 1000;
-    if (seconds <= 0) {
+    if (!(seconds > 0) || !(Number(node.dataset.valid)>Date.now()/1000)) {
       node.textContent = 'Estimación vencida · esperando GPS nuevo';
       return;
     }
@@ -328,7 +429,7 @@
       const speed = delta / elapsed;
       const gpsDistance = Math.hypot((after.latitude - before.latitude) * 111195,
                                     (after.longitude - before.longitude) * 110830);
-      if (before.pattern_id !== after.pattern_id || before.matched_stop_sequence > after.matched_stop_sequence ||
+      if (before.vehicle_id !== after.vehicle_id || now-before.reported_at>90 || before.pattern_id !== after.pattern_id || before.matched_stop_sequence > after.matched_stop_sequence ||
           elapsed < 8 || elapsed > 90 || delta < 25 || gpsDistance < 20 || speed < 1.5 || speed > 25)
         continue;
       bus.observed_speed_kmh = Math.round(speed * 3.6);
@@ -336,7 +437,7 @@
         if ((stop.arrival && stop.arrival.source !== 'scheduled_running_time') || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
         const arrivalAt = bus.reported_at + stop.route_distance_m / speed;
         if (arrivalAt > now && arrivalAt - now <= 600)
-          stop.arrival = {arrival_at: arrivalAt, source: 'recent_gps_progress'};
+          stop.arrival = {arrival_at: arrivalAt, source: 'recent_gps_progress',valid_until:Math.min(arrivalAt,bus.reported_at+90)};
       }
     }
     gpsWindow = next;
@@ -352,7 +453,6 @@
         option.value = stop.stop_id;
       }
       const destination = requestedStop;
-
 
       if (data.stations.some(stop => stop.stop_id === destination)) station.value = destination;
       requestedStop = null;
@@ -382,37 +482,20 @@
   }
 
   function updateUrl() {
-    const url = new URL(location.href);
-    url.searchParams.set('q', route.value);
-    if (station.value) url.searchParams.set('stop', station.value);
-    else url.searchParams.delete('stop');
+
     // No guardar consultas de viaje en el historial de la aplicación.
   }
 
   function chooseStop(id) {
     if (![...station.options].some(option => option.value === id)) return;
+    if (alarm && alarm.stop!==id) byId('disarm').click();
     station.value = id;
     updateUrl();
     if (currentData) render(currentData);
+    if (currentData?.compact && Number(mode.value)) refresh();
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   station.addEventListener('change', () => chooseStop(station.value));
-
-
 
   focusButton.addEventListener('click', () => {
     focused = !focused;
@@ -421,58 +504,11 @@
     if (currentData) render(currentData);
   });
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   setInterval(() => {
     if (document.hidden) return;
+    expire();
     document.querySelectorAll('[data-arrival-at]').forEach(tick);
+    if (alarm && !byId('alerts').hidden && !plotted.size) byId('alarm-state').textContent='Aviso activo. Esperando GPS reciente.';
     if (!currentData?.feed_timestamp) return;
     const newest = Math.max(0, ...[...plotted.values()].map(bus => bus.reported_at));
     const age = newest ? Math.max(0, Math.round(Date.now() / 1000 - newest)) : null;
@@ -517,13 +553,15 @@
       ? 'Ritmo de la ruta · ' + Math.round(median) + ' km/h (mediana de ' + samples.length + ' buses en movimiento)'
       : data.feed_timestamp ? 'Ritmo de la ruta · faltan reportes GPS consecutivos' : '';
     if (showStops) renderArrivals(data, vehicles);
+    alarmChoices(vehicles);
+    checkAlarm(vehicles);
     const activeStop = data.stations.find(stop => stop.stop_id === station.value);
     const bus = vehicles.find(item => item.vehicle_id === selected);
     heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
     const shapes = Object.entries(data.shapes).filter(([id]) =>
       !integrated || !corridor.value || id.startsWith(corridor.value + ':'));
     const points = [...shapes.flatMap(([, points]) => points), ...data.stations.map(s => [s.latitude, s.longitude])];
-    if (points.length) {
+    if (points.length && !textMode.checked) {
       const latitudes = points.map(p => p[0]);
       const longitudes = points.map(p => p[1]);
       const minLon = Math.min(...longitudes), minLat = Math.min(...latitudes);
@@ -544,6 +582,16 @@
           if (name === 'Av. 68') line.style.strokeDasharray = '5 4';
         }
       }
+      if (integrated && byId('flow').checked) {
+        const cells=(data.circulation || []).filter(c=>!corridor.value || c.corridor===corridor.value);
+        traffic.textContent = 'Velocidad aproximada por zona, sin confirmar cierres. Rojo · posible demora, amarillo · lento, verde · movimiento. '+
+          (cells.length ? cells.map(c=>c.corridor+' · '+c.median_kmh+' km/h ('+c.sample+' buses, '+c.stationary+' quietos)').join(' / ') : 'Faltan muestras consecutivas de tres buses por zona.');
+        for(const c of cells) {
+          const [cx,cy]=point(c.latitude,c.longitude);
+          const area=svg('circle',{cx,cy,r:Math.max(7,scale*.006),opacity:.56},c.corridor+' · '+c.sample+' buses');
+          area.style.fill=({possible_delay:'#ff4035',slow:'#ffce40',moving:'#40ec93'})[c.state];
+        }
+      }
       for (const stop of data.stations) {
         const [cx, cy] = point(stop.latitude, stop.longitude);
         const label = stop.parent_station_name || stop.name;
@@ -557,13 +605,14 @@
             chooseStop(stop.stop_id);
           }
         };
-        if (active) svg('text', {x: cx + 9, y: cy - 8}, '').textContent = label;
+        if (active) svg('text', {x: cx + (cx>380?-9:9), 'text-anchor':cx>380?'end':'start', y: cy - 8}, '').textContent = label;
       }
       for (const current of vehicles) {
         const [cx, cy] = point(current.latitude, current.longitude);
         const label = (current.route_code ? current.route_code + ' · ' : '') + 'Bus ' + current.vehicle_id;
         const marker = svg('circle', {cx, cy, r: integrated ? 4 : 7, class: current === bus ? 'bus selected' : 'bus',
                                       role: 'button', tabindex: '0', 'aria-label': label}, label);
+        marker.style.fill = ({troncal:'#ff7676',zonal:'#5ec4ff',dual:'#c297ff',alimentador:'#ffcd62'})[current.component] || '#d5e1ef';
         const before = previous.get(current.vehicle_id);
         if (before && before.reported_at < current.reported_at && !reduceMotion.matches) {
           const [oldX, oldY] = point(before.latitude, before.longitude);
@@ -590,12 +639,13 @@
         for (const stop of data.stations) html(list, 'li', stop.name + ' · ' + stop.meters + ' m');
       }
       const cachedDistances = busDistanceResults.get(bus.vehicle_id);
-      if (cachedDistances) displayDistances(cachedDistances);
+      if (cachedDistances && cachedDistances.reported_at===bus.reported_at) displayDistances(cachedDistances);
       distances.onclick = async () => {
         distances.disabled = true;
         distanceList.textContent = 'Buscando el último GPS…';
         try {
           const data = await getFleet({view:'bus', id:bus.vehicle_id}, AbortSignal.timeout(12000));
+          if (!data.fresh) throw new Error("stale");
           busDistanceResults.clear();
           busDistanceResults.set(bus.vehicle_id, data);
           if (selected === bus.vehicle_id && currentData) render(currentData);
@@ -605,6 +655,8 @@
           distances.disabled = false;
         }
       };
+      if (bus.stationary_seconds) html(detail,'p','Sin desplazamiento apreciable · '+bus.stationary_seconds+' s');
+      if (bus.official_delay_seconds != null) html(detail,'p','Desfase oficial · '+bus.official_delay_seconds+' s');
       if (bus.corridor) html(detail, 'p', bus.route_code + ' · ' + bus.corridor);
       if (Number.isFinite(bus.observed_speed_kmh))
         html(detail, 'p', 'Velocidad observada · ' + bus.observed_speed_kmh + ' km/h');
@@ -661,7 +713,6 @@
   function loadNetwork() {
     stationRequest ||= getFleet({view:'network'}, AbortSignal.timeout(12000)).then(data => {
 
-
       const list = document.querySelector('#network-stations');
       const nameCounts = new Map();
       for (const item of data.stations) nameCounts.set(item.name, (nameCounts.get(item.name) || 0) + 1);
@@ -673,9 +724,6 @@
     }).catch(error => { stationRequest = null; throw error; });
     return stationRequest;
   }
-
-
-
 
   const roundTrip = document.querySelector('#round-trip');
   const avoidance = document.querySelector('#avoid-choices');
@@ -716,7 +764,6 @@
       if (direction.value === 'back' || direction.value === 'both' || direction.value === 'first-back')
         roundTrip.checked = true;
 
-
     });
     label.append(direction);
   }
@@ -727,61 +774,9 @@
     addCorridorChoice(noAlight, zone, [['none', 'Permitir bajadas'], ...directionOptions]);
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   planner.addEventListener('toggle', () => {
     if (planner.open) loadNetwork().catch(() => { planResult.textContent = 'No se pudo cargar el listado de estaciones.'; });
   });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   planForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -800,9 +795,9 @@
         return;
       }
       const closure = document.querySelector('#closure').value;
-      const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', via2:secondVia || '', closure});
+      const params = new URLSearchParams({view:'compare',walk_mps:byId('walk').value,access_s:byId('access').value*60,
+        egress_s:byId('egress').value*60,transfer_s:byId('buffer').value*60, origin, destination, via:via || '', via2:secondVia || '', closure});
       if (roundTrip.checked) params.set('return', '1');
-
 
       for (const select of avoidance.querySelectorAll('select')) {
         const name = select.dataset.corridor;
@@ -819,17 +814,6 @@
       const data = await getFleet(params, AbortSignal.timeout(15000));
       planResult.replaceChildren();
       if (closure) html(planResult, 'p', 'Simulación de cierre en ' + closure + ' (no es un aviso operativo real).');
-
-
-
-
-
-
-
-
-
-
-
 
       function showLegs(legs, label, container = planResult) {
         if (label) html(container, 'h2', label);
@@ -854,7 +838,8 @@
           if (!leg.length) html(container, 'p', 'Ya estás en la estación de este tramo.');
         }
       }
-      showLegs(data.legs, roundTrip.checked ? 'Ida' : '');
+      showCompare(data);
+      showLegs(data.legs, 'Opción 1 · Ida');
       function showAlternatives(choices, direction) {
         if (!choices?.length) return;
         const details = html(planResult, 'details', '');
@@ -891,7 +876,9 @@
         updateUrl();
       }
       const line = code === 'CORREDORES' ? lineFilter.value : '';
-      const liveRequest = getFleet({q: code, limit: '50', view: 'live'}, request.signal);
+      const args = {q:code,limit:'50',view:'live'};
+      if (mode.value==='60' && code!=='CORREDORES') Object.assign(args,{compact:'1',stop:station.value});
+      const liveRequest = getFleet(args, request.signal);
       const lineRequest = line ? getFleet({q: line, view: 'line'}, request.signal).catch(() => null) : null;
       const [live, details] = await Promise.all([liveRequest, lineRequest]);
       if (live.catalog_version && live.catalog_version !== staticRoute.catalog_version) {
@@ -922,12 +909,13 @@
     } finally {
       if (!request.signal.aborted) {
         refreshButton.disabled = false;
-        if (!document.hidden) timer = setTimeout(refresh, Math.max(2000, refreshSeconds * 1000 - (performance.now() - startedAt)));
+        if (!document.hidden && Number(mode.value)) timer = setTimeout(refresh, Math.max(5000, Math.max(Number(mode.value),refreshSeconds) * 1000 - (performance.now() - startedAt)));
       }
     }
   }
 
   function changeRoute() {
+    if (alarm) byId('disarm').click();
     selected = null;
     currentData = null;
     traffic.textContent = "";
@@ -945,7 +933,15 @@
   }
   route.addEventListener('change', () => { requestedStop = null; changeRoute(); });
   refreshButton.addEventListener('click', refresh);
-  document.addEventListener('visibilitychange', refresh);
-  refresh();
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden) {clearTimeout(timer);controller?.abort();refreshButton.disabled=false;}
+    else {expire();if(Number(mode.value)) refresh();}
+  });
+</script>
+<script src="/tools.js"></script>
+<script>
+  byId('flow').onchange=()=>{if(currentData) render(currentData);};
+  if (Number(mode.value)) refresh();
+  else status.textContent='Modo manual · pulsa Actualizar para consultar.';
 </script>
 </html>

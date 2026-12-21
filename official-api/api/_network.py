@@ -204,5 +204,6 @@ def plan_leg(origin, destination, graph, avoid_route="", initial_graph=None):
             rides.append({"route": code, "direction": name, "from": stations[group]["name"],
                           "to": stations[target]["name"], "stops": 1})
         previous_pattern = pattern
+        rides[-1].update(route_id=node[0], pattern=node[1], end=node[2], start=node[2]-rides[-1]["stops"])
     return rides
 

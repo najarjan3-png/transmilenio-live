@@ -1,0 +1,13 @@
+interface:
+  display_name: TransmiChat
+  short_description: GPS, llegadas y rutas de TransMilenio en vivo
+  default_prompt: Usa $transmichat para consultar los próximos buses y sus llegadas.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

@@ -5,9 +5,12 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 import json
 import math
+import re
+from api._insights import component, circulation, statistics
+from api._predict import airport, compare
 import time
 from pathlib import Path
-from threading import Lock
+from threading import Lock, BoundedSemaphore
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 from unicodedata import normalize, combining
@@ -23,8 +26,9 @@ BASE = "https://gtfs.transmilenio.gov.co/"
 SOURCE = BASE + "positions.pb"
 ARRIVALS = BASE + "tripupdates.pb"
 MAX_BYTES = 64 * 1024 * 1024
-REFRESH_SECONDS = 6
+REFRESH_SECONDS = 30
 _feed_cache = {}
+_planning_slots = BoundedSemaphore(2)
 _feed_locks = {url: Lock() for url in (SOURCE, ARRIVALS)}
 
 
@@ -48,7 +52,7 @@ def recent_feed(url):
     # Share upstream samples among route requests on this instance.
     with _feed_locks[url]:
         cached = _feed_cache.get(url)
-        reuse_seconds = 5 if url == SOURCE else 20
+        reuse_seconds = 15 if url == SOURCE else 20
         if cached and time.monotonic() - cached[0] < reuse_seconds:
             return cached[1]
         feed = read_feed(url)
@@ -69,7 +73,7 @@ def reports(feed, routes, now):
         if entity.is_deleted or not entity.HasField("vehicle"):
             continue
         vehicle = entity.vehicle
-        if (vehicle.trip.route_id not in routes or not vehicle.HasField("position")
+        if ((routes is not None and vehicle.trip.route_id not in routes) or not vehicle.HasField("position")
                 or not vehicle.HasField("timestamp") or not fresh(vehicle.timestamp, now, 300)):
             continue
         lat, lon = vehicle.position.latitude, vehicle.position.longitude
@@ -182,7 +186,7 @@ def query(code, limit, data, compact=False):
 
     vehicles = []
     for key, vehicle in selected:
-        item = {"vehicle_id": key, "route_id": vehicle.trip.route_id,
+        item = {"component": component(manifest(), vehicle.trip.route_id), "vehicle_id": key, "route_id": vehicle.trip.route_id,
                 "vehicle_label": vehicle.vehicle.label or None,
                 "latitude": vehicle.position.latitude, "longitude": vehicle.position.longitude,
                 "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now - vehicle.timestamp)),
@@ -254,8 +258,11 @@ def bus_stations(vehicle_id):
     data = network()
     feed = recent_feed(SOURCE)
     now = time.time()
-    vehicle = next((v for key, v in reports(feed, data["routes"], now)
-                    if key == vehicle_id and fresh(v.timestamp, now)), None)
+    rows = reports(feed, None, now)
+    matches = [v for key, v in rows if key == vehicle_id]
+    if not matches:
+        matches = [v for _, v in rows if v.vehicle.label and v.vehicle.label.casefold() == vehicle_id.casefold()]
+    vehicle = matches[0] if len(matches) == 1 else None
     if vehicle is None:
         return None
     position = vehicle.position.latitude, vehicle.position.longitude
@@ -269,7 +276,13 @@ def bus_stations(vehicle_id):
         meters = round(distance(position, (lat, lon)))
         if group not in groups or meters < groups[group]["meters"]:
             groups[group] = {"name": name, "meters": meters}
-    return {"reported_at": vehicle.timestamp, "stations": sorted(groups.values(), key=lambda stop: stop["meters"])}
+    current = fresh(vehicle.timestamp, now)
+    return {"vehicle_id": vehicle.vehicle.id or vehicle_id, "vehicle_label": vehicle.vehicle.label,
+            "route_id": vehicle.trip.route_id, "route": data["routes"].get(vehicle.trip.route_id, [None])[0],
+            "latitude": position[0], "longitude": position[1], "fresh": current,
+            "reported_at": vehicle.timestamp, "age_seconds": max(0, round(now-vehicle.timestamp)),
+            "status": "current" if current else "stale", "feed_timestamp": feed.header.timestamp,
+            "stations": sorted(groups.values(), key=lambda stop: stop["meters"]) if current else []}
 
 
 def line_details(code):
@@ -302,8 +315,8 @@ def line_details(code):
             for offset, (sequence, id) in enumerate(suffix):
                 stop = stops[id].copy()
                 seconds = times[start + offset] - times[start] if times else 0
-                arrival = {"arrival_at": math.ceil(now) + seconds, "seconds": seconds,
-                           "source": "scheduled_running_time"} if seconds > 0 else None
+                arrival = {"arrival_at": v.timestamp + seconds, "seconds": math.ceil(v.timestamp + seconds - now), "reported_at": v.timestamp,
+                           "source": "scheduled_running_time"} if v.timestamp + seconds > now else None
                 stop.update(stop_sequence=sequence, route_distance_m=None, arrival=arrival,
                             straight_line_distance_m=round(distance(position, (stop["latitude"], stop["longitude"]))))
                 upcoming.append(stop)
@@ -321,18 +334,22 @@ def integrated_map(view):
         return result
     feed = recent_feed(SOURCE)
     now = time.time()
-    buses = []
-    for key, vehicle in reports(feed, data["routes"], now):
+    buses, samples = [], []
+    index = manifest()
+    routes = {rid: r[0] for rid,r in index["routes"].items() if r[2] in {"1","6"} or rid in data["routes"]}
+    for key, vehicle in reports(feed, routes, now):
         if not fresh(vehicle.timestamp, now):
             continue
         lat, lon = vehicle.position.latitude, vehicle.position.longitude
         name = nearest_corridor(lat, lon, grid)
         if name:
             route_id = vehicle.trip.route_id
-            buses.append({"vehicle_id": key, "route_code": data["routes"][route_id],
+            samples.append((key, vehicle, name))
+            buses.append({"vehicle_id": key, "route_code": routes[route_id],
+                          "component": component(index, route_id),
                           "corridor": name, "latitude": lat, "longitude": lon,
                           "reported_at": vehicle.timestamp, "fresh": True, "upcoming_stations": []})
-    return {**result, "ok": True, "source": SOURCE, "feed_timestamp": feed.header.timestamp,
+    return {**result, "circulation": circulation(samples, feed.header.timestamp, now), "ok": True, "source": SOURCE, "feed_timestamp": feed.header.timestamp,
             "refresh_seconds": REFRESH_SECONDS, "vehicles": buses, "count": len(buses)}
 
 
@@ -341,39 +358,77 @@ class handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body):
-        self.send_body(status, json.dumps(body, ensure_ascii=False).encode(),
+        self.send_body(status, json.dumps(body, ensure_ascii=False, separators=(",",":"), allow_nan=False).encode(),
                        "application/json; charset=utf-8")
 
     def send_body(self, status, data, content_type):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; img-src 'self'; "
                          "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
+        if status == 200 and getattr(self, "share", 0):
+            self.send_header("Vercel-CDN-Cache-Control", f"public, s-maxage={self.share}")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if len(self.path) > 2048 or self.path.count("&") > 48:
+            return self.reply(400, {"error": "invalid_route_query"})
         url = urlsplit(self.path)
+        if url.path == "/":
+            page = Path(__file__).resolve().parents[1] / "tracker.html"
+            return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
         if url.path != "/api/fleet":
             return self.reply(404, {"ok": False, "error": "not_found"})
         params = parse_qs(url.query)
+        if any(len(val) > 100 for values in params.values() for val in values):
+            return self.reply(400, {"error":"invalid_route_query"})
+        view = params.get("view", [""])[0]
+        self.share = 120 if view in ("catalog", "spec", "route") else 10 if view in ("stats", "airport") else 0
         if params.get("view") == ["spec"]:
             spec = Path(__file__).resolve().parents[1] / "openapi.json"
             return self.send_body(200, spec.read_bytes(), "application/json; charset=utf-8")
         if params.get("view") == ["map"]:
             page = Path(__file__).resolve().parents[1] / "tracker.html"
             return self.send_body(200, page.read_bytes(), "text/html; charset=utf-8")
+        expensive = view in ("plan","compare")
+        if expensive and not _planning_slots.acquire(blocking=False):
+            return self.reply(429, {"error":"busy"})
         try:
             return self.route_request(params)
-        except CatalogUnavailable:
+        except (CatalogUnavailable, KeyError, IndexError, TypeError):
             return self.reply(503, {"ok": False, "error": "catalog_unavailable"})
+
+        finally:
+            if expensive:
+                _planning_slots.release()
 
     def route_request(self, params):
         code = params.get("q", [""])[0].strip().upper()
         view = params.get("view", [""])[0]
+        if view not in ("", "live", "route", "catalog", "network", "line", "plan", "bus", "airport", "stats", "compare"):
+            return self.reply(400, {"error": "invalid_route_query"})
+        if view in ("", "live", "route", "line") and not re.fullmatch(r"[A-Z0-9-]{1,80}", code):
+            return self.reply(400, {"error": "invalid_route_query"})
+        if view in ("stats", "airport"):
+            try:
+                feed = recent_feed(SOURCE)
+                now = time.time()
+                index = manifest()
+                if view == "stats":
+                    return self.reply(200, statistics(feed, index, classify_stop, now))
+                updates = optional_updates()
+                data = network()
+                now = time.time()
+                result = airport(data, reports(feed, data["routes"], now), updates, now)
+                return self.reply(200, dict(result, feed_timestamp=feed.header.timestamp,
+                                             catalog_version=index["version"]))
+            except (OSError, ValueError):
+                return self.reply(502, {"error": "official_feed_unavailable"})
         if view == "catalog":
             index = manifest()
             codes = defaultdict(set)
@@ -394,7 +449,15 @@ class handler(BaseHTTPRequestHandler):
                 text = fold(search)
                 stations = [stop for stop in stations if text in fold(stop["name"])][:50]
             return self.reply(200, {"stations": stations})
-        if view == "plan":
+        if view in ("plan","compare"):
+            try:
+                speed = float(params.get("walk_mps", ["1.2"])[0])
+                transfer, access, egress = [int(params.get(k,[default])[0]) for k,default in
+                    (("transfer_s",120),("access_s",0),("egress_s",0))]
+                if not (0.4 <= speed <= 2 and 0 <= min(transfer,access,egress) and max(transfer,access,egress) <= 3600):
+                    raise ValueError()
+            except ValueError:
+                return self.reply(400, {"error":"invalid_itinerary"})
             origin = params.get("origin", [""])[0]
             destination = params.get("destination", [""])[0]
             via = params.get("via", [""])[0]
@@ -413,18 +476,33 @@ class handler(BaseHTTPRequestHandler):
             closed = {closure} if closure else set()
             options = plan_choices(origin, destination, via, outward | closed, classify_stop, second_via, first_only, no_alight)
             result = {"legs": options[0] if options else None, "alternatives": options[1:]}
+            if view == "compare":
+                try:
+                    feed = recent_feed(SOURCE)
+                    updates = optional_updates()
+                    now = time.time()
+                    result["comparison"] = compare(options, network(), reports(feed, None, now),
+                                                   updates, now, speed, transfer, access, egress)
+                    result["feed_timestamp"] = feed.header.timestamp
+                except (OSError, ValueError):
+                    result["comparison_error"] = "official_feed_unavailable"
+            result["catalog_version"] = manifest()["version"]
             if params.get("return") == ["1"]:
                 options = plan_choices(destination, origin, "", returning | closed, classify_stop, no_alight=no_alight_return)
                 result["return_legs"] = options[0] if options else None
                 result["return_alternatives"] = options[1:]
             return self.reply(200, result)
         if view == "bus":
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", params.get("id",[""])[0]):
+                return self.reply(400, {"error":"invalid_bus_query"})
             try:
                 result = bus_stations(params.get("id", [""])[0])
             except (OSError, ValueError):
                 return self.reply(502, {"error": "official_feed_unavailable"})
             return self.reply(200 if result else 404, result or {"error": "bus_unavailable"})
         if view == "line":
+            if not any(entry[0] == code for entry in manifest()["routes"].values()):
+                return self.reply(404, {"error":"route_not_found"})
             try:
                 return self.reply(200, line_details(code))
             except (OSError, ValueError):
@@ -455,6 +533,12 @@ class handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return self.reply(502, {"ok": False, "error": "official_feed_unavailable"})
         result["catalog_version"] = index["version"]
+        if params.get("compact") == ["1"]:
+            stop_id = params.get("stop", [""])[0]
+            for bus in result["vehicles"]:
+                upcoming = bus["upcoming_stations"]
+                bus["upcoming_stations"] = [s for s in upcoming if s["stop_id"] == stop_id] if stop_id else upcoming[:3]
+            result["compact"] = True
         if params.get("view") == ["live"]:
             result.pop("stations", None)
             result.pop("shapes", None)
