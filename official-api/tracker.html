@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TransmiChat · Bogotá · GTFS oficial</title>
+<style>
+  :root {
+    color-scheme: dark; font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+    background: #10151d; color: #f1f5fc; --panel: #171f2c; --border: #303c50;
+    --muted: #b0bfd3; --route: #9caeec; --bus: #ff807e; --stop: #74e4d0;
+  }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { max-width: 1250px; margin: auto; padding: clamp(.85rem, 3vw, 2rem); }
+  header, .toolbar, .map-tools, .shortcuts { display: flex; gap: .65rem 1rem; flex-wrap: wrap; align-items: center; }
+  header { justify-content: space-between; margin-bottom: .9rem; }
+  h1 { margin: 0; font-size: clamp(1.45rem, 4vw, 2.35rem); letter-spacing: -.035em; }
+  h2 { font-size: 1.05rem; margin: 0; }
+  p { color: var(--muted); margin: .6rem 0; }
+  #route-label:empty { display: none; }
+  #route-label { margin: 0; }
+  .panel { border: 1px solid var(--border); border-radius: 1rem; background: var(--panel); padding: 1rem; }
+  .toolbar { margin-bottom: .6rem; }
+  .toolbar label { font-weight: 650; }
+  .toolbar select { min-width: 0; max-width: min(100%, 31rem); }
+  button, select, input { font: inherit; color: inherit; background: #233046; border: 1px solid #455674;
+    border-radius: .55rem; padding: .5rem .7rem; min-height: 42px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled), select:hover { background: #30415d; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--stop); outline-offset: 3px; }
+  .shortcuts { margin-block: .75rem; }
+  .shortcuts button { background: transparent; }
+  .layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(245px, 1fr); gap: .85rem; margin-top: .85rem; }
+  .map-panel { padding: .65rem; }
+  .map-tools { justify-content: space-between; padding: 0 .3rem .5rem; }
+  .map-tools span { font-size: .85rem; color: var(--muted); }
+  #map { display: block; width: 100%; height: auto; background: #121a28; border-radius: .55rem; }
+  #detail { max-height: 550px; overflow: auto; }
+  #detail button { margin: .2rem .25rem .2rem 0; }
+  #status { margin-top: .45rem; font-variant-numeric: tabular-nums; }
+  polyline { stroke: var(--route); stroke-width: 3; fill: none; vector-effect: non-scaling-stroke; opacity: .8; }
+  circle { fill: #d0daee; stroke: #121a28; stroke-width: 1.25; }
+  .stop, .bus { cursor: pointer; } .stop.active { fill: var(--stop); stroke: #fff; stroke-width: 2; }
+  .bus { fill: var(--bus); } .selected { stroke: white; stroke-width: 2.5; }
+  svg text { fill: #f5f8ff; font: 650 13px "Segoe UI", system-ui, sans-serif;
+    stroke: #10151d; stroke-width: 4; paint-order: stroke; pointer-events: none; }
+  ul { margin-block: .5rem; padding-left: 1.25rem; }
+  li { margin: .4rem 0; }
+  #arrivals ul { display: flex; flex-wrap: wrap; gap: .55rem; padding: 0; list-style: none; }
+  #arrivals li { background: #233046; border: 1px solid #405277; border-radius: .55rem; padding: .5rem .65rem; }
+  #arrivals strong { color: var(--stop); }
+  #compare-results:empty { display: none; }
+  dialog { background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: 1rem; padding: 2rem; }
+  dialog::backdrop { background: #080b12cc; }
+  #planner { margin-top: .85rem; }
+  #planner { padding: clamp(.9rem, 3vw, 1.35rem); background: #151e2b; }
+  #planner > summary { cursor: pointer; font-weight: 700; }
+  #plan-form { display: grid; gap: .85rem; margin-top: 1rem; }
+  .plan-row { display: grid; gap: .7rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-row > label { display: grid; gap: .3rem; min-width: 0; font-size: .9rem; }
+  .plan-row input, .plan-row select { width: 100%; min-width: 0; }
+  .plan-extra { border: 1px solid var(--border); border-radius: .65rem; padding: .65rem .8rem; }
+  .plan-extra summary { cursor: pointer; color: var(--muted); }
+  .plan-extra[open] > summary { margin-bottom: .7rem; }
+  .avoid-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .35rem .85rem; }
+  .avoid-choice { display: grid; grid-template-columns: 1fr minmax(0, 10.3rem); align-items: center; gap: .5rem; font-size: .85rem; }
+  .avoid-name { display: flex; align-items: center; gap: .45rem; }
+  .zone-swatch { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; flex: 0 0 1.55rem;
+    border: 1px solid #ffffff50; border-radius: .25rem; font-weight: 800; font-size: .75rem; }
+  .avoid-choice select { width: 100%; min-height: 36px; padding: .3rem .5rem; }
+  .avoid-choice select.avoided { border-color: var(--stop); }
+  #plan-form input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--stop); }
+  .plan-toggle { font-size: .9rem; cursor: pointer; }
+  .plan-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+  .plan-actions label { margin-right: auto; font-size: .9rem; }
+  .plan-actions button[type="submit"] { color: #102723; background: var(--stop); border-color: var(--stop); font-weight: 750; }
+  #plan-result > h2 { margin-top: .9rem; }
+  #plan-result > ol { background: #1b2738; border-radius: .6rem; padding: .45rem .6rem .45rem 1.8rem; }
+  #plan-result details { margin-top: .65rem; }
+  #plan-result summary { cursor: pointer; color: var(--stop); }
+  #corridor-legend { display: flex; flex-wrap: wrap; gap: .25rem .65rem; flex-basis: 100%; font-size: .78rem; }
+  .corridor-ten { stroke: #58e8da; stroke-width: 4; opacity: 1; }
+  footer { margin-top: .7rem; font-size: .88rem; }
+  @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } #detail { max-height: 310px; } }
+</style>
+<main>
+  <header>
+    <div><h1>TransmiChat · Bogotá</h1><p id="route-label"></p></div>
+    <button id="refresh" type="button">Actualizar ahora</button>
+  </header>
+  <section class="panel" aria-label="Llegadas por paradero">
+    <div class="toolbar">
+      <label for="route">Ruta</label>
+      <select id="route"><option value="CORREDORES">Mapa integrado</option></select>
+      <label for="route-search">Buscar otra ruta</label>
+      <input id="route-search" list="official-routes" placeholder="Ej. C25" autocomplete="off">
+      <datalist id="official-routes"></datalist>
+      <label for="station">Llegadas a</label>
+      <select id="station"></select>
+    </div>
+    <div id="corridor-tools" class="toolbar" hidden>
+      <label for="corridor">Corredor</label>
+      <select id="corridor"><option value="">Todos</option></select>
+      <label for="line-filter">Ruta</label><select id="line-filter"><option value="">Todas</option></select>
+      <span id="corridor-legend"></span><p id="corridor-note" hidden></p>
+    </div>
+
+
+
+
+
+
+
+
+
+
+    <div id="arrivals" aria-label="Próximos buses por paradero"></div>
+
+    <p id="traffic"></p>
+    <p id="status">Consultando posiciones oficiales…</p>
+  </section>
+  <details class="panel" id="planner">
+    <summary>Planear viaje y simular cierres</summary>
+    <form id="plan-form">
+      <div class="plan-row">
+        <label>Desde <input id="origin" list="network-stations" placeholder="Dónde estás" required></label>
+        <label>Hasta <input id="destination" list="network-stations" placeholder="Adónde vas" required></label>
+      </div>
+
+
+
+
+      <div class="plan-row">
+        <label>Vía (opcional) <input id="via" list="network-stations" placeholder="Estación de conexión"></label>
+        <label>Segunda vía (opcional) <input id="via2" list="network-stations" placeholder="Otra conexión"></label>
+      </div>
+      <datalist id="network-stations"></datalist>
+
+      <details class="plan-extra">
+        <summary>Troncales a evitar</summary>
+        <p>Colores y letras de la <a href="https://www.transmilenio.gov.co/index.php/files/c263614f-6156-411a-95d7-2af0b734a938/01a01662-b84c-7147-9c6b-cea5807eaddf/Guia-General-de-viaje-de-TransMilenio-a-corte-de-agosto-2026.pdf" target="_blank" rel="noopener noreferrer">guía oficial de TransMilenio</a>.</p>
+        <div class="avoid-grid" id="avoid-choices"></div>
+      </details>
+      <details class="plan-extra">
+        <summary>Pasar sin bajarme</summary>
+        <p>El bus puede circular por la troncal. El planificador evita bajadas y transbordos allí.</p>
+        <div class="avoid-grid" id="no-alight-choices"></div>
+      </details>
+      <div class="plan-row">
+        <label>Cierre simulado <select id="closure"><option value="">Ninguno</option><option>Séptima</option><option>Calle 26</option><option>Caracas</option><option>Calle 80</option><option>Autonorte</option><option>NQS Central</option></select></label>
+
+
+      </div>
+      <div class="plan-actions">
+        <label><input type="checkbox" id="round-trip"> Calcular regreso</label>
+        <button type="submit">Buscar ruta</button>
+      </div>
+    </form>
+    <div id="plan-result" aria-live="polite"></div>
+  </details>
+  <div class="layout">
+    <div class="panel map-panel">
+      <div class="map-tools">
+        <span>● Buses rojos · paradero elegido en verde · norte arriba</span>
+        <button id="focus" aria-pressed="false">Centrar paradero</button>
+      </div>
+      <svg id="map" viewBox="0 0 760 640" role="group" aria-label="Mapa del trazado, estaciones y buses. El norte está arriba."></svg>
+    </div>
+    <section class="panel" aria-label="Vehículos y próximas estaciones"><h2 id="heading">Vehículos</h2><div id="detail"></div></section>
+  </div>
+  <footer><p>Av. 68: geometría vial parcial © colaboradores de OpenStreetMap.</p><p>Los marcadores se mueven cuando llega un GPS nuevo. Los tiempos de llegada son estimaciones.</p></footer>
+
+
+
+
+
+</main>
+<script>
+  const route = document.querySelector('#route');
+  const map = document.querySelector('#map');
+  const detail = document.querySelector('#detail');
+  const status = document.querySelector('#status');
+  const heading = document.querySelector('#heading');
+  const routeLabel = document.querySelector('#route-label');
+  const station = document.querySelector('#station');
+  const traffic = document.querySelector('#traffic');
+  const corridorTools = document.querySelector('#corridor-tools');
+  const corridor = document.querySelector('#corridor');
+  const lineFilter = document.querySelector('#line-filter');
+  const colors = {'Autonorte': '#84e7a2', 'NQS Central': '#c58c64', 'Séptima': '#ff99ac', 'Calle 26': '#ffce70', 'Calle 80': '#ba91ff', 'Caracas': '#4677bd', 'Américas': '#ff6262', 'Tunal': '#ffa15e', 'Usme': '#ffa15e',
+    'Suba': '#f6e254', 'Autosur': '#79cdff', 'Soacha': '#79cdff', 'Eje Ambiental': '#b5b1a0',
+    'Carrera 10': '#58e8da', 'Ciudad de Cali': '#ff6262', 'Av. 68': '#88a7ba'};
+  const legend = document.querySelector('#corridor-legend');
+  for (const [label, color] of Object.entries(colors)) {
+    const filterOption = document.createElement('option');
+    filterOption.value = label;
+    filterOption.textContent = label === 'Carrera 10' ? 'Décima' : label;
+    corridor.append(filterOption);
+    const item = document.createElement('span');
+    item.style.color = color;
+    item.textContent = '● ' + (label === 'Av. 68' ? 'Av. 68 (tramo de referencia)' : filterOption.textContent) + '  ';
+    legend.append(item);
+  }
+  corridor.addEventListener('change', () => {
+    const note = document.querySelector('#corridor-note');
+    note.hidden = !['Ciudad de Cali', 'NQS Central'].includes(corridor.value);
+    note.textContent = corridor.value === 'Ciudad de Cali'
+      ? 'Ciudad de Cali · tramo 1: Av. Circunvalar Sur → Av. Las Américas.'
+      : 'NQS Central incluye el ramal de Calle 6 y Guatoque–Veraguas.';
+    if (currentData?.route === 'CORREDORES') render(currentData);
+  });
+  lineFilter.addEventListener('change', () => { boardRoute = null; refresh(); });
+  const arrivals = document.querySelector('#arrivals');
+
+  const refreshButton = document.querySelector('#refresh');
+  const focusButton = document.querySelector('#focus');
+
+
+  let focused = false, checkedAt;
+  let requestedStop = new URLSearchParams(location.search).get('stop');
+  let boardRoute, currentData, gpsWindow = new Map();
+  const initialRoute = new URLSearchParams(location.search).get('q')?.trim().toUpperCase();
+  const routeSearch = document.querySelector('#route-search');
+  function selectCode(code) {
+    if (![...route.options].some(option => option.value === code))
+      html(route, 'option', code).value = code;
+    route.value = code;
+  }
+  if (initialRoute) selectCode(initialRoute);
+  let catalogPromise;
+  function loadCatalog() {
+    catalogPromise ||= getFleet({view: 'catalog'}, AbortSignal.timeout(12000)).then(data => {
+      const suggestions = document.querySelector('#official-routes');
+      for (const entry of data.routes) {
+        const item = html(suggestions, 'option', '');
+        item.value = entry.code;
+        item.label = entry.names.join(' / ');
+        if (![...route.options].some(o => o.value === entry.code)) html(route, 'option', entry.code + ' · ' + entry.names.join(' / ')).value = entry.code;
+      }
+    }).catch(() => { catalogPromise = null; });
+  }
+  routeSearch.addEventListener('focus', loadCatalog);
+  loadCatalog();
+  function openSearchedRoute() {
+    const code = routeSearch.value.trim().toUpperCase();
+    if (!code || code === route.value) return;
+    selectCode(code);
+    requestedStop = null;
+    changeRoute();
+  }
+  routeSearch.addEventListener('change', openSearchedRoute);
+  routeSearch.addEventListener('keydown', event => {
+    if (event.key === 'Enter') openSearchedRoute();
+  });
+  const clock = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', timeStyle: 'medium'});
+  const ns = 'http://www.w3.org/2000/svg';
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let selected, timer, controller, staticRoute, plottedRoute;
+  let plotted = new Map();
+  const busDistanceResults = new Map();
+
+  function svg(name, attributes, label) {
+    const node = document.createElementNS(ns, name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (label) {
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = label;
+      node.append(title);
+    }
+    map.append(node);
+    return node;
+  }
+
+  function html(parent, tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+    return node;
+  }
+
+  function countdown(node, timestamp, source) {
+    node.dataset.arrivalAt = timestamp;
+    node.dataset.source = source;
+    tick(node);
+  }
+
+  function showArrival(node, arrival) {
+    if (arrival.source === 'scheduled_running_time') {
+      node.textContent = '~' + Math.max(1, Math.round(arrival.seconds / 60)) +
+        ' min · ' + sourceLabel(arrival.source);
+      return;
+    }
+    countdown(node, arrival.arrival_at, sourceLabel(arrival.source));
+  }
+
+  function tick(node) {
+    const seconds = Number(node.dataset.arrivalAt) - Date.now() / 1000;
+    if (seconds <= 0) {
+      node.textContent = 'Estimación vencida · esperando GPS nuevo';
+      return;
+    }
+    const minutes = seconds <= 60 ? '<1 min' : '~' + Math.round(seconds / 60) + ' min';
+    node.textContent = minutes + ' · ' + node.dataset.source;
+  }
+
+  function sourceLabel(source) {
+    if (source === 'scheduled_running_time') return 'tiempo programado desde el último GPS';
+    if (source === 'official_trip_update') return 'feed oficial';
+    if (source === 'static_schedule_adjusted_by_official_delay') return 'horario ajustado';
+    return 'avance GPS';
+  }
+
+  function track(data) {
+    const next = new Map();
+    const now = Date.now() / 1000;
+    for (const bus of data.vehicles) {
+      if (!bus.fresh || Date.now()/1000 - bus.reported_at > 90 || !bus.tracking_id || bus.progress_m == null) continue;
+      const prior = gpsWindow.get(bus.tracking_id);
+      let pair = [bus];
+      if (prior && prior.at(-1).reported_at === bus.reported_at) pair = prior;
+      else if (prior && prior.at(-1).reported_at < bus.reported_at) pair = [prior.at(-1), bus];
+      next.set(bus.tracking_id, pair);
+      if (pair.length !== 2) continue;
+      const [before, after] = pair;
+      const elapsed = after.reported_at - before.reported_at;
+      const delta = after.progress_m - before.progress_m;
+      const speed = delta / elapsed;
+      const gpsDistance = Math.hypot((after.latitude - before.latitude) * 111195,
+                                    (after.longitude - before.longitude) * 110830);
+      if (before.pattern_id !== after.pattern_id || before.matched_stop_sequence > after.matched_stop_sequence ||
+          elapsed < 8 || elapsed > 90 || delta < 25 || gpsDistance < 20 || speed < 1.5 || speed > 25)
+        continue;
+      bus.observed_speed_kmh = Math.round(speed * 3.6);
+      for (const stop of bus.upcoming_stations) {
+        if ((stop.arrival && stop.arrival.source !== 'scheduled_running_time') || !stop.gps_eta_allowed || !(stop.route_distance_m >= 25)) continue;
+        const arrivalAt = bus.reported_at + stop.route_distance_m / speed;
+        if (arrivalAt > now && arrivalAt - now <= 600)
+          stop.arrival = {arrival_at: arrivalAt, source: 'recent_gps_progress'};
+      }
+    }
+    gpsWindow = next;
+  }
+
+  function renderArrivals(data, vehicles) {
+    if (boardRoute !== data.route || !station.options.length) {
+      boardRoute = data.route;
+      station.replaceChildren();
+      for (const stop of data.stations) {
+
+        const option = html(station, 'option', stop.parent_station_name || stop.name);
+        option.value = stop.stop_id;
+      }
+      const destination = requestedStop;
+
+
+      if (data.stations.some(stop => stop.stop_id === destination)) station.value = destination;
+      requestedStop = null;
+    }
+    arrivals.replaceChildren();
+    const now = Date.now() / 1000;
+    const candidates = vehicles.flatMap(bus => bus.upcoming_stations
+      .filter(stop => stop.stop_id === station.value &&
+        (bus.map_final_stop_sequence == null || stop.stop_sequence <= bus.map_final_stop_sequence))
+      .map(stop => ({bus, stop})));
+    const predictions = candidates.filter(({stop}) => stop.arrival?.arrival_at > now)
+      .sort((a, b) => a.stop.arrival.arrival_at - b.stop.arrival.arrival_at);
+    if (predictions.length) {
+      const list = html(arrivals, 'ul', '');
+      for (const {bus, stop} of predictions.slice(0, 3)) {
+        const row = html(list, 'li', 'Bus ' + bus.vehicle_id + ' · ');
+        showArrival(html(row, 'strong', ''), stop.arrival);
+      }
+    } else if (data.feed_timestamp) {
+      const nearest = candidates.filter(({stop}) => stop.route_distance_m > 0)
+        .sort((a, b) => a.stop.route_distance_m - b.stop.route_distance_m)[0];
+      html(arrivals, 'p', nearest
+        ? 'Sin ETA vigente. Último GPS del bus más cercano: ' +
+          nearest.stop.route_distance_m + ' m del paradero.'
+        : 'Sin ETA vigente para este paradero.');
+    }
+  }
+
+  function updateUrl() {
+    const url = new URL(location.href);
+    url.searchParams.set('q', route.value);
+    if (station.value) url.searchParams.set('stop', station.value);
+    else url.searchParams.delete('stop');
+    // No guardar consultas de viaje en el historial de la aplicación.
+  }
+
+  function chooseStop(id) {
+    if (![...station.options].some(option => option.value === id)) return;
+    station.value = id;
+    updateUrl();
+    if (currentData) render(currentData);
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  station.addEventListener('change', () => chooseStop(station.value));
+
+
+
+  focusButton.addEventListener('click', () => {
+    focused = !focused;
+    focusButton.setAttribute('aria-pressed', String(focused));
+    focusButton.textContent = focused ? 'Ver recorrido completo' : 'Centrar paradero';
+    if (currentData) render(currentData);
+  });
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  setInterval(() => {
+    if (document.hidden) return;
+    document.querySelectorAll('[data-arrival-at]').forEach(tick);
+    if (!currentData?.feed_timestamp) return;
+    const newest = Math.max(0, ...[...plotted.values()].map(bus => bus.reported_at));
+    const age = newest ? Math.max(0, Math.round(Date.now() / 1000 - newest)) : null;
+    const lotAge = Math.max(0, Math.round(Date.now() / 1000 - currentData.feed_timestamp));
+    status.textContent = plotted.size + ' buses · ' +
+      (age == null ? 'sin GPS reciente' : 'GPS más reciente hace ' + age + ' s') +
+      ' · lote oficial hace ' + lotAge + ' s' +
+      (checkedAt ? ' · consulta ' + clock.format(checkedAt) : '');
+  }, 1000);
+
+  function render(data) {
+    map.replaceChildren();
+    detail.replaceChildren();
+    routeLabel.textContent = data.display_label || "";
+    const integrated = data.route === 'CORREDORES';
+    corridorTools.hidden = !integrated;
+    const showStops = !integrated || Boolean(data.line);
+    station.hidden = arrivals.hidden = !showStops;
+    document.querySelector('label[for="station"]').hidden = !showStops;
+    focusButton.hidden = integrated;
+    let vehicles = data.vehicles.filter(bus => bus.fresh && Date.now()/1000 - bus.reported_at <= 90 && bus.on_map_segment !== false);
+    if (integrated) {
+      const selectedLine = lineFilter.value;
+      vehicles = vehicles.filter(bus => !corridor.value || bus.corridor === corridor.value);
+      const lines = [...new Set(vehicles.map(bus => bus.route_code))].sort((a,b) => a.localeCompare(b, 'es', {numeric:true}));
+      lineFilter.replaceChildren();
+      html(lineFilter, 'option', 'Todas').value = '';
+      if (selectedLine && !lines.includes(selectedLine)) lines.push(selectedLine);
+      for (const line of lines) html(lineFilter, 'option', line).value = line;
+      lineFilter.value = selectedLine;
+      vehicles = vehicles.filter(bus => !selectedLine || bus.route_code === selectedLine);
+    }
+    const previous = plottedRoute === data.route ? plotted : new Map();
+    plottedRoute = data.route;
+    plotted = new Map(vehicles.map(bus => [bus.vehicle_id, bus]));
+    currentData = data;
+    const samples = vehicles.map(bus => bus.observed_speed_kmh)
+      .filter(speed => Number.isFinite(speed)).sort((a, b) => a - b);
+    const middle = Math.floor(samples.length / 2);
+    const median = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
+    traffic.textContent = integrated ? '' : samples.length >= 3
+      ? 'Ritmo de la ruta · ' + Math.round(median) + ' km/h (mediana de ' + samples.length + ' buses en movimiento)'
+      : data.feed_timestamp ? 'Ritmo de la ruta · faltan reportes GPS consecutivos' : '';
+    if (showStops) renderArrivals(data, vehicles);
+    const activeStop = data.stations.find(stop => stop.stop_id === station.value);
+    const bus = vehicles.find(item => item.vehicle_id === selected);
+    heading.textContent = bus ? 'Bus ' + bus.vehicle_id : 'Vehículos';
+    const shapes = Object.entries(data.shapes).filter(([id]) =>
+      !integrated || !corridor.value || id.startsWith(corridor.value + ':'));
+    const points = [...shapes.flatMap(([, points]) => points), ...data.stations.map(s => [s.latitude, s.longitude])];
+    if (points.length) {
+      const latitudes = points.map(p => p[0]);
+      const longitudes = points.map(p => p[1]);
+      const minLon = Math.min(...longitudes), minLat = Math.min(...latitudes);
+      const width = Math.max(...longitudes) - minLon, height = Math.max(...latitudes) - minLat;
+      const scale = Math.min(680 / Math.max(width, 0.001), 560 / Math.max(height, 0.001));
+      const point = (lat, lon) => [380 + (lon - minLon - width / 2) * scale,
+                                  320 - (lat - minLat - height / 2) * scale];
+      if (focused && activeStop) {
+        const [x,y] = point(activeStop.latitude, activeStop.longitude);
+        map.setAttribute('viewBox', [x - 125, y - 105, 250, 210].join(' '));
+      } else map.setAttribute('viewBox', '0 0 760 640');
+      for (const [id, shape] of shapes.sort(([a], [b]) => Number(a.startsWith('Carrera 10:')) - Number(b.startsWith('Carrera 10:')))) {
+        const line = svg('polyline', {points: shape.map(p => point(...p).join(',')).join(' ')});
+        if (integrated) {
+          const name = id.split(':')[0];
+          line.style.stroke = colors[name];
+          if (name === 'Carrera 10') line.classList.add('corridor-ten');
+          if (name === 'Av. 68') line.style.strokeDasharray = '5 4';
+        }
+      }
+      for (const stop of data.stations) {
+        const [cx, cy] = point(stop.latitude, stop.longitude);
+        const label = stop.parent_station_name || stop.name;
+        const active = stop === activeStop;
+        const marker = svg('circle', {cx, cy, r: active ? 6 : 4, role: 'button',
+          tabindex: '0', class: active ? 'stop active' : 'stop', 'aria-label': label}, label);
+        marker.onclick = () => chooseStop(stop.stop_id);
+        marker.onkeydown = event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            chooseStop(stop.stop_id);
+          }
+        };
+        if (active) svg('text', {x: cx + 9, y: cy - 8}, '').textContent = label;
+      }
+      for (const current of vehicles) {
+        const [cx, cy] = point(current.latitude, current.longitude);
+        const label = (current.route_code ? current.route_code + ' · ' : '') + 'Bus ' + current.vehicle_id;
+        const marker = svg('circle', {cx, cy, r: integrated ? 4 : 7, class: current === bus ? 'bus selected' : 'bus',
+                                      role: 'button', tabindex: '0', 'aria-label': label}, label);
+        const before = previous.get(current.vehicle_id);
+        if (before && before.reported_at < current.reported_at && !reduceMotion.matches) {
+          const [oldX, oldY] = point(before.latitude, before.longitude);
+          marker.animate([
+            {transform: 'translate(' + (oldX - cx) + 'px,' + (oldY - cy) + 'px)'},
+            {transform: 'translate(0,0)'}
+          ], {duration: 900, easing: 'ease-out'});
+        }
+        const choose = () => { selected = current.vehicle_id; render(data); };
+        marker.addEventListener('click', choose);
+        marker.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
+        });
+      }
+    }
+    if (bus) {
+      html(detail, 'button', 'Todos los vehículos').onclick = () => { selected = null; render(data); };
+      const distances = html(detail, 'button', 'Distancias a las paradas de este bus');
+      const distanceList = html(detail, 'div', '');
+      function displayDistances(data) {
+        distanceList.replaceChildren();
+        html(distanceList, 'p', 'En línea recta desde el GPS de las ' + clock.format(data.reported_at * 1000));
+        const list = html(distanceList, 'ul', '');
+        for (const stop of data.stations) html(list, 'li', stop.name + ' · ' + stop.meters + ' m');
+      }
+      const cachedDistances = busDistanceResults.get(bus.vehicle_id);
+      if (cachedDistances) displayDistances(cachedDistances);
+      distances.onclick = async () => {
+        distances.disabled = true;
+        distanceList.textContent = 'Buscando el último GPS…';
+        try {
+          const data = await getFleet({view:'bus', id:bus.vehicle_id}, AbortSignal.timeout(12000));
+          busDistanceResults.clear();
+          busDistanceResults.set(bus.vehicle_id, data);
+          if (selected === bus.vehicle_id && currentData) render(currentData);
+        } catch {
+          distanceList.textContent = 'No se encontró un GPS reciente para este bus.';
+        } finally {
+          distances.disabled = false;
+        }
+      };
+      if (bus.corridor) html(detail, 'p', bus.route_code + ' · ' + bus.corridor);
+      if (Number.isFinite(bus.observed_speed_kmh))
+        html(detail, 'p', 'Velocidad observada · ' + bus.observed_speed_kmh + ' km/h');
+      html(detail, 'p', 'Reporte GPS · ' + clock.format(bus.reported_at * 1000));
+      if (bus.station_reference) html(detail, 'p', 'Estación de referencia · ' +
+        (bus.station_reference.parent_station_name || bus.station_reference.name));
+      if (bus.destination && !data.display_label) html(detail, 'p', 'Destino del trazado · ' + bus.destination.name);
+      if (bus.direction) {
+        const label = bus.direction.source === 'gtfs_shape_toward_station' ? 'Rumbo del trazado' : 'Rumbo observado';
+        html(detail, 'p', label + ' · ' + bus.direction.bearing_deg + '°');
+      }
+      const list = html(detail, 'ul', '');
+      const upcoming = bus.upcoming_stations.filter(stop =>
+        bus.map_final_stop_sequence == null || stop.stop_sequence <= bus.map_final_stop_sequence);
+      for (const stop of upcoming) {
+        const name = stop.parent_station_name || stop.name;
+        const meters = stop.route_distance_m ?? stop.straight_line_distance_m;
+        const distanceLabel = meters + (stop.route_distance_m == null ? ' m en línea recta' : ' m por el trazado');
+        const arrival = stop.arrival;
+        const row = html(list, 'li', [name, distanceLabel].join(' · ') + ' · ');
+        if (arrival) showArrival(html(row, 'strong', ''), arrival);
+        else html(row, 'span', 'sin estimación');
+      }
+      if (!upcoming.length && !integrated) html(detail, 'p', 'Sin próximas estaciones confirmadas para este GPS.');
+    } else {
+      if (integrated) html(detail, 'p', vehicles.length + ' buses cerca del trazado oficial. Usa los filtros o toca un marcador.');
+      for (const current of (integrated ? vehicles.slice(0, 40) : vehicles)) {
+        html(detail, 'button', (current.route_code ? current.route_code + ' · ' : '') + 'Bus ' + current.vehicle_id).onclick = () => {
+          selected = current.vehicle_id; render(data);
+        };
+      }
+      if (!vehicles.length && data.feed_timestamp) html(detail, 'p', 'Sin reportes GPS recientes para este recorrido.');
+    }
+    if (data.feed_timestamp) {
+      status.textContent = vehicles.length + ' reportes GPS recientes en el recorrido · feed de las ' +
+        clock.format(data.feed_timestamp * 1000) + ' · hora Bogotá';
+    }
+  }
+
+  async function getFleet(params, signal) {
+    const response = await fetch('/api/fleet?' + new URLSearchParams(params), {signal});
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || 'feed_unavailable');
+    }
+    return response.json();
+  }
+
+  const planner = document.querySelector('#planner');
+  const planForm = document.querySelector('#plan-form');
+  const planResult = document.querySelector('#plan-result');
+  const stationChoice = new Map();
+  let stationRequest;
+  function loadNetwork() {
+    stationRequest ||= getFleet({view:'network'}, AbortSignal.timeout(12000)).then(data => {
+
+
+      const list = document.querySelector('#network-stations');
+      const nameCounts = new Map();
+      for (const item of data.stations) nameCounts.set(item.name, (nameCounts.get(item.name) || 0) + 1);
+      for (const item of data.stations) {
+        const name = nameCounts.get(item.name) > 1 ? item.name + ' · ' + item.id : item.name;
+        stationChoice.set(name, item.id);
+        html(list, 'option', '').value = name;
+      }
+    }).catch(error => { stationRequest = null; throw error; });
+    return stationRequest;
+  }
+
+
+
+
+  const roundTrip = document.querySelector('#round-trip');
+  const avoidance = document.querySelector('#avoid-choices');
+  const officialZones = [
+    ['Caracas', 'A', 'Caracas', '#145491', '#fff'],
+    ['Autonorte', 'B', 'Norte', '#357b43', '#fff'],
+    ['Suba', 'C', 'Suba', '#f4a63c', '#17212b'],
+    ['Calle 80', 'D', 'Calle 80', '#8460a4', '#fff'],
+    ['NQS Central', 'E', 'NQS Central', '#855437', '#fff'],
+    ['Américas', 'F', 'Américas', '#d53b47', '#fff'],
+    ['Autosur', 'G', 'NQS Sur', '#62c5e8', '#17212b'],
+    ['Usme', 'H', 'Caracas Sur · Usme', '#de761f', '#17212b'],
+    ['Tunal', 'H', 'Caracas Sur · Tunal', '#de761f', '#17212b'],
+    ['Eje Ambiental', 'J', 'Eje Ambiental', '#e689b6', '#17212b'],
+    ['Calle 26', 'K', 'Calle 26', '#dec698', '#17212b'],
+    ['Carrera 10', 'L', 'Carrera 10', '#16847c', '#fff'],
+    ['Séptima', 'M', 'Carrera 7', '#53c6bf', '#17212b'],
+    ['Soacha', 'S', 'Soacha', '#236fb8', '#fff'],
+    ['Ciudad de Cali', 'Z', 'Av. Ciudad de Cali', '#9d243c', '#fff']
+  ];
+  const noAlight = document.querySelector('#no-alight-choices');
+  function addCorridorChoice(panel, zone, options) {
+    const [name, letter, officialName, background, foreground] = zone;
+    const label = html(panel, 'label', '');
+    label.className = 'avoid-choice';
+    const title = html(label, 'span', '');
+    title.className = 'avoid-name';
+    const swatch = html(title, 'span', letter);
+    swatch.className = 'zone-swatch';
+    swatch.style.backgroundColor = background;
+    swatch.style.color = foreground;
+    html(title, 'span', officialName);
+    const direction = document.createElement('select');
+    direction.dataset.corridor = name;
+    for (const [value, text] of options) html(direction, 'option', text).value = value;
+    direction.addEventListener('change', () => {
+      direction.classList.toggle('avoided', direction.value !== 'none');
+      if (direction.value === 'back' || direction.value === 'both' || direction.value === 'first-back')
+        roundTrip.checked = true;
+
+
+    });
+    label.append(direction);
+  }
+  const directionOptions = [['out', 'Solo ida'], ['back', 'Solo regreso'], ['both', 'Ambos']];
+  for (const zone of officialZones) {
+    addCorridorChoice(avoidance, zone, [['none', 'No evitar'], ['first', 'Solo primer tramo'],
+      ['first-back', 'Primer tramo y regreso'], ...directionOptions]);
+    addCorridorChoice(noAlight, zone, [['none', 'Permitir bajadas'], ...directionOptions]);
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  planner.addEventListener('toggle', () => {
+    if (planner.open) loadNetwork().catch(() => { planResult.textContent = 'No se pudo cargar el listado de estaciones.'; });
+  });
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  planForm.addEventListener('submit', async event => {
+    event.preventDefault();
+
+    planResult.textContent = 'Buscando conexiones en el GTFS…';
+    try {
+      await loadNetwork();
+      const origin = stationChoice.get(document.querySelector('#origin').value.trim());
+      const destination = stationChoice.get(document.querySelector('#destination').value.trim());
+      const viaText = document.querySelector('#via').value.trim();
+      const via = stationChoice.get(viaText);
+      const secondViaText = document.querySelector('#via2').value.trim();
+      const secondVia = stationChoice.get(secondViaText);
+      if (!origin || !destination || (viaText && !via) || (secondViaText && !secondVia)) {
+        planResult.textContent = 'Elige las estaciones de la lista de sugerencias.';
+        return;
+      }
+      const closure = document.querySelector('#closure').value;
+      const params = new URLSearchParams({view:'plan', origin, destination, via:via || '', via2:secondVia || '', closure});
+      if (roundTrip.checked) params.set('return', '1');
+
+
+      for (const select of avoidance.querySelectorAll('select')) {
+        const name = select.dataset.corridor;
+        if (select.value === 'out' || select.value === 'both') params.append('avoid', name);
+        if (select.value === 'first' || select.value === 'first-back') params.append('avoid_first', name);
+        if (roundTrip.checked && ['back', 'both', 'first-back'].includes(select.value))
+          params.append('avoid_return', name);
+      }
+      for (const select of noAlight.querySelectorAll('select')) {
+        const name = select.dataset.corridor;
+        if (select.value === 'out' || select.value === 'both') params.append('no_alight', name);
+        if (roundTrip.checked && ['back', 'both'].includes(select.value)) params.append('no_alight_return', name);
+      }
+      const data = await getFleet(params, AbortSignal.timeout(15000));
+      planResult.replaceChildren();
+      if (closure) html(planResult, 'p', 'Simulación de cierre en ' + closure + ' (no es un aviso operativo real).');
+
+
+
+
+
+
+
+
+
+
+
+
+      function showLegs(legs, label, container = planResult) {
+        if (label) html(container, 'h2', label);
+        if (!legs) {
+          html(container, 'p', 'No se encontró conexión con esos puntos y corredores excluidos.');
+          return;
+        }
+        for (const [index, leg] of legs.entries()) {
+          if (legs.length > 1) html(container, 'h2', 'Tramo ' + (index + 1));
+          const list = html(container, 'ol', '');
+          let boarded = false;
+          for (const ride of leg) {
+            if (ride.kind === 'walk') {
+              html(list, 'li', 'Conexión a pie: ' + ride.from + ' → ' + ride.to +
+                (ride.meters == null ? '.' : ' · ' + ride.meters + ' m en línea recta.') + ' Verifica el acceso peatonal.');
+            } else {
+              html(list, 'li', (boarded ? 'Transborda al ' : 'Toma ') + ride.route +
+                ' (' + ride.direction + ') en ' + ride.from + ' y baja en ' + ride.to + ' · ' + ride.stops + ' paradas');
+              boarded = true;
+            }
+          }
+          if (!leg.length) html(container, 'p', 'Ya estás en la estación de este tramo.');
+        }
+      }
+      showLegs(data.legs, roundTrip.checked ? 'Ida' : '');
+      function showAlternatives(choices, direction) {
+        if (!choices?.length) return;
+        const details = html(planResult, 'details', '');
+        html(details, 'summary', 'Ver ' + choices.length + ' alternativas de ' + direction);
+        choices.forEach((legs, index) => showLegs(legs, 'Opción ' + (index + 2), details));
+      }
+      showAlternatives(data.alternatives, 'ida');
+      if (roundTrip.checked) {
+        showLegs(data.return_legs, 'Regreso');
+        showAlternatives(data.return_alternatives, 'regreso');
+      }
+      html(planResult, 'p', 'Recorrido del GTFS. El filtro evita paradas del corredor seleccionado. Verifica el horario y la operación antes de abordar.');
+    } catch {
+      planResult.textContent = 'No se pudo consultar el trayecto.';
+    }
+  });
+
+  async function refresh() {
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    if (document.hidden) return;
+    const request = new AbortController();
+    controller = request;
+    const code = route.value;
+    let refreshSeconds = 30;
+    const startedAt = performance.now();
+    refreshButton.disabled = true;
+    try {
+      if (staticRoute?.route !== code) {
+        const data = await getFleet({q: code, view: 'route'}, request.signal);
+        if (request.signal.aborted) return;
+        staticRoute = data;
+        render({...staticRoute, vehicles: []});
+        updateUrl();
+      }
+      const line = code === 'CORREDORES' ? lineFilter.value : '';
+      const liveRequest = getFleet({q: code, limit: '50', view: 'live'}, request.signal);
+      const lineRequest = line ? getFleet({q: line, view: 'line'}, request.signal).catch(() => null) : null;
+      const [live, details] = await Promise.all([liveRequest, lineRequest]);
+      if (live.catalog_version && live.catalog_version !== staticRoute.catalog_version) {
+        staticRoute = await getFleet({q: code, view: 'route'}, request.signal);
+        boardRoute = null;
+      }
+      if (details) {
+        const byVehicle = new Map(details.vehicles.map(bus => [bus.vehicle_id, bus]));
+        for (const bus of live.vehicles) {
+          const match = byVehicle.get(bus.vehicle_id);
+          if (match?.reported_at === bus.reported_at) bus.upcoming_stations = match.upcoming_stations;
+        }
+        live.line = line;
+      }
+      refreshSeconds = Math.max(30, live.refresh_seconds || refreshSeconds);
+      if (!request.signal.aborted) {
+        checkedAt = Date.now();
+        track(live);
+        render({...live, ...staticRoute, stations: details?.stations || staticRoute.stations});
+      }
+    } catch (error) {
+      if (!request.signal.aborted) {
+        if (staticRoute?.route === code) render({...staticRoute, vehicles: []});
+        status.textContent = error.message === 'route_not_found' ? 'La ruta no existe en el catálogo oficial.' :
+          error.message === 'catalog_unavailable' ? 'Catálogo oficial temporalmente no disponible.' :
+          'Datos en vivo no disponibles. Reintentando.';
+      }
+    } finally {
+      if (!request.signal.aborted) {
+        refreshButton.disabled = false;
+        if (!document.hidden) timer = setTimeout(refresh, Math.max(2000, refreshSeconds * 1000 - (performance.now() - startedAt)));
+      }
+    }
+  }
+
+  function changeRoute() {
+    selected = null;
+    currentData = null;
+    traffic.textContent = "";
+    corridor.value = '';
+    document.querySelector('#corridor-note').hidden = true;
+    lineFilter.replaceChildren();
+    gpsWindow.clear();
+    station.replaceChildren();
+    arrivals.replaceChildren();
+    map.replaceChildren();
+    detail.replaceChildren();
+    heading.textContent = 'Vehículos';
+    status.textContent = 'Consultando posiciones oficiales…';
+    refresh();
+  }
+  route.addEventListener('change', () => { requestedStop = null; changeRoute(); });
+  refreshButton.addEventListener('click', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  refresh();
+</script>
+</html>

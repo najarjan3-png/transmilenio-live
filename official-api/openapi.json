@@ -1,0 +1,201 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TransmiChat público",
+    "version": "1.0.0",
+    "description": "Datos públicos oficiales de TransMilenio y SITP. Solo lectura. No incluye información personal. Las posiciones y las llegadas deben verificarse por antigüedad; el planificador es estático."
+  },
+  "servers": [
+    {
+      "url": "https://transmichat-publico.vercel.app"
+    }
+  ],
+  "paths": {
+    "/api/fleet": {
+      "get": {
+        "operationId": "consultarTransmilenio",
+        "summary": "Consulta transporte público de Bogotá",
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Vista: live, route, catalog, network, plan, bus, line. Para consultas de corredores use q=CORREDORES.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Código oficial de ruta",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Máximo 50 vehículos",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Texto de búsqueda de estaciones",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "ID oficial del vehículo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "ID oficial de estación de origen",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "description": "ID oficial de estación de destino",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "via",
+            "in": "query",
+            "description": "ID de estación intermedia",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "via2",
+            "in": "query",
+            "description": "ID de segunda estación intermedia",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "closure",
+            "in": "query",
+            "description": "Corredor de cierre simulado",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "return",
+            "in": "query",
+            "description": "1 para calcular recorrido de regreso",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "avoid",
+            "in": "query",
+            "description": "Corredores a excluir o donde no bajar; parámetro repetible",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "avoid_first",
+            "in": "query",
+            "description": "Corredores a excluir o donde no bajar; parámetro repetible",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "avoid_return",
+            "in": "query",
+            "description": "Corredores a excluir o donde no bajar; parámetro repetible",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "no_alight",
+            "in": "query",
+            "description": "Corredores a excluir o donde no bajar; parámetro repetible",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "no_alight_return",
+            "in": "query",
+            "description": "Corredores a excluir o donde no bajar; parámetro repetible",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Datos oficiales de transporte",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Consulta inválida"
+          },
+          "404": {
+            "description": "Ruta o móvil no disponible"
+          },
+          "502": {
+            "description": "Feed oficial no disponible"
+          },
+          "503": {
+            "description": "Catálogo no disponible"
+          }
+        }
+      }
+    }
+  }
+}
